@@ -1,136 +1,237 @@
-# Pour Decisions
+<p align="center">
+  <img src="static/icon.svg" alt="Pour Decisions logo" width="128">
+</p>
 
-A party-friendly home bar app for the Barsys 360 cocktail machine.
+<h1 align="center">Pour Decisions</h1>
 
-A FastAPI server and touch-friendly web app so anyone on the home network can order drinks from
-a phone, tablet or a kiosk screen by the bar. The server holds the one Bluetooth (BLE)
-connection to the machine and pushes live status to every open browser. It also offers a
-documented REST API and an MCP server, so scripts and AI agents can run the bar too.
+<p align="center">
+  <b>Your Barsys 360, run by the whole party.</b><br>
+  A self-hosted web app, REST API and MCP server for the Barsys 360 cocktail machine.
+</p>
 
-Not affiliated with or endorsed by Barsys.
+<p align="center">
+  <a href="https://github.com/twillislabs/pour-decisions/actions/workflows/ci.yml"><img src="https://github.com/twillislabs/pour-decisions/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/python-3.12%2B-3776ab" alt="Python 3.12+">
+  <img src="https://img.shields.io/badge/FastAPI-SQLite-009688" alt="FastAPI and SQLite">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff4f8b" alt="MIT license"></a>
+</p>
 
-## Run
+<p align="center">
+  <img src="docs/screenshots/menu.png" alt="The drinks menu on a tablet in kiosk mode" width="820">
+</p>
+
+The Barsys 360 is a lovely machine with one small catch: it talks to one phone at a time, over
+Bluetooth, and that phone belongs to whoever set it up. Pour Decisions moves that job to a little
+server in your house. It holds the Bluetooth connection, and anyone on your Wi-Fi gets the bar on
+their phone, a tablet on the wall, or a touchscreen next to the machine. Guests tap a drink, put the
+mixer cup on the tray, and the machine does the rest.
+
+## What it does
+
+- **A menu anyone can use.** Big, bright cards, a live pour screen, and Small / Regular / Large.
+  Everything is mixed in the Barsys stirrer cup, so each drink tells you what to do with the glass
+  while it mixes (ice, a salted rim) and how to finish it (top with soda, garnish).
+- **Mix your own.** Six sliders, one per station, with a glass that fills as you go.
+- **Party themes that do the maths.** Pick "Tiki & tropical" and the planner tries every combination
+  of six ingredients to find the set that makes the most of the theme's drinks. It keeps what's
+  already loaded where it can, so you swap as few stations as possible.
+- **A drink library you can make your own.** About 70 built-in recipes and 10 themes, all editable,
+  plus your own. Edited a built-in? One tap puts the original back.
+- **Kiosk mode.** No scrolling, swipe between pages, the screen stays awake, and it wanders back to
+  the menu when nobody's touching it. Made for a wall tablet or a Raspberry Pi with a touchscreen.
+- **Admin behind a PIN.** Stations, recipes, maintenance (run pumps, drain, calibrate, raw
+  commands) and a live log of everything the machine says.
+- **Built for robots too.** A documented REST API with Swagger, API keys, and an MCP server, so you
+  can say "make me a margarita" to Claude and mean it.
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/drink.png" alt="A drink with its by-hand steps"></td>
+    <td><img src="docs/screenshots/party-planner.png" alt="The party planner choosing six stations"></td>
+  </tr>
+  <tr>
+    <td align="center">Every drink knows its by-hand steps</td>
+    <td align="center">The planner picks six stations for a theme</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/library.png" alt="The library page"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">The library: every recipe and theme, editable</td>
+  </tr>
+</table>
+
+## Quick start
+
+You need a Linux machine with Bluetooth within about 10 m of the Barsys (a Raspberry Pi is
+plenty) and Docker.
 
 ```bash
-cp .env.example .env              # optional settings
-docker compose up -d --build      # http://<host>:8420
+git clone https://github.com/twillislabs/pour-decisions.git
+cd pour-decisions
+cp .env.example .env            # optional: every setting has a sensible default
+docker compose up -d --build
 ```
 
-The host must have a Bluetooth adapter within about 10 m of the machine. The container uses
-the host's BlueZ through `/run/dbus`. Docker's default AppArmor profile blocks those D-Bus
-calls, so `compose.yaml` sets `security_opt: [apparmor=unconfined]` for this container.
+Open `http://<that-machine>:8420`. Tap **Admin** to choose a PIN, then **Stations** to tell the bar
+what's in each station, or **Plan a party** to let it decide. Switch the Barsys on and the server
+finds it by itself and remembers it.
 
-Without Docker:
+Close the official Barsys app first: the machine accepts one connection at a time.
+
+<details>
+<summary>Running without Docker</summary>
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-BARSYS_ADDRESS=AA:BB:CC:DD:EE:FF .venv/bin/uvicorn app:app --host 0.0.0.0 --port 8420
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8420
 ```
 
-Only one thing can be connected to the machine at a time. While the server is connected, the
-phone app can't connect, and the other way round.
+The process needs access to BlueZ on the system D-Bus. In Docker, `compose.yaml` mounts
+`/run/dbus` and sets `apparmor=unconfined` on this one container, because Docker's default AppArmor
+profile blocks the D-Bus calls BlueZ needs.
+</details>
 
-| env | default | |
+## Configuration
+
+All optional. Put them in `.env` (see `.env.example`).
+
+| Variable | Default | What it does |
 |---|---|---|
-| `BARSYS_ADDRESS` | auto | BLE MAC; blank = first device named `BARSYS*`. Once found, the machine is remembered; admins can search for and pick another under **Maintenance → Machine connection** (a machine picked there overrides this) |
-| `BARSYS_MAX_DRINK_ML` | 350 | refuse pours larger than this |
-| `BARSYS_MAX_STATION_ML` | 200 | per-station cap |
-| `BARSYS_ADMIN_PIN` | blank | admin PIN; blank = choose it from the web page on first use (stored hashed in `data/admin.json`) |
-| `BARSYS_SECURE_COOKIE` | 0 | `1` when served over https, so the admin cookie is https-only |
-| `BARSYS_STATION_CAPACITY_ML` | 750 | largest single maintenance pump run (a full station) |
-| `BARSYS_PORT` | 8420 | host port in `compose.yaml` |
+| `BARSYS_ADDRESS` | *(auto)* | Bluetooth address of the machine. Blank finds the first device named `BARSYS*` and remembers it. Admins can also search and pick one under **Maintenance → Machine connection**. |
+| `BARSYS_ADMIN_PIN` | *(blank)* | Fixed admin PIN. Blank lets you choose one in the app (stored as a scrypt hash). |
+| `BARSYS_PORT` | `8420` | Port on the host. |
+| `BARSYS_MAX_DRINK_ML` | `350` | Refuse any drink bigger than this. |
+| `BARSYS_MAX_STATION_ML` | `200` | Most any one station may pour into a drink. |
+| `BARSYS_STATION_CAPACITY_ML` | `750` | A full station; the largest single maintenance run (used by **Drain**). |
+| `BARSYS_SECURE_COOKIE` | `0` | Set to `1` when served over HTTPS. |
+| `BARSYS_BLE` | `1` | `0` runs without Bluetooth, for development and CI. |
 
-Guests see **Drinks** and **Mix your own**. Tapping **Admin** asks for a PIN. On first use it
-asks you to choose one. Admin unlocks **Stations** (what's loaded where), recipe editing,
-**Maintenance** and the **Log**. The server enforces this: admin calls need a signed HttpOnly
-cookie (30 days), wrong PINs are limited to 5 per 5 minutes per client, and changing the PIN
-signs every other session out.
+For a kiosk, open `http://<host>:8420/?kiosk=1` once on that device. On a Pi:
+`chromium --kiosk --noerrdialogs http://localhost:8420/?kiosk=1`.
 
-Everything the page needs is served locally, including the Fredoka and Nunito fonts in
-`static/fonts/` (SIL Open Font License, licences included), so it works with no internet.
+## How it works
 
-Tablets and touchscreens: open `http://<host>:8420/?kiosk=1` once. That turns on kiosk mode
-for that device: screen stays on, no long-press menus, and it goes back to the drink menu after
-90 s idle (`?kiosk=0` turns it off). "Add to Home Screen" installs it as an app. For a Pi-style
-SBC, run Chromium with `--kiosk --noerrdialogs http://localhost:8420/?kiosk=1`.
+```mermaid
+flowchart LR
+  subgraph net [House network]
+    P[Phones and tablets] -- HTTP + WebSocket --> S
+    A[Scripts / Home Assistant] -- REST + API key --> S
+    C[AI agents] -- MCP + API key --> S
+  end
+  S[FastAPI server] -- one BLE link --> B[(Barsys 360)]
+  S --- D[(SQLite)]
+```
 
-The Maintenance tab runs any pump by hand, runs several at once, and sends pause / stop /
-reset / calibrate, or any raw command. It skips the busy check so it works when things are
-stuck. The Shaker-only controls (blades, spin, scale tools) only show up for a Shaker.
+- **One connection, many screens.** `barsys/client.py` owns the BLE link (via
+  [bleak](https://github.com/hbldh/bleak)), reconnects on its own when the machine restarts, and
+  turns the machine's replies into events. The server pushes the full state to every browser over a
+  WebSocket, so every screen shows the same pour in real time.
+- **One drink at a time.** The machine pours one drink at a time; a second request gets a friendly
+  409 naming whose drink is in progress.
+- **Storage.** Everything lives in one SQLite file, `data/pour-decisions.db` (WAL mode, foreign keys
+  on, schema versioned with `PRAGMA user_version`). Recipes are a single table: "on the menu" and
+  "in the library" are flags, so editing a recipe changes it everywhere at once. Built-in recipes and
+  themes are copied in once and are then yours to edit or delete. Admins can download a consistent
+  backup from **Maintenance**.
+- **The planner.** `barsys/library.py` scores every 6-ingredient set drawn from the 18 most useful
+  ingredients in a theme (bitmasks, so it's quick enough for a Pi), weighted towards the theme's
+  headline drinks, and breaks ties in favour of what's already loaded.
+- **Security.** Guests can read the menu and pour. Everything else needs an admin: a signed,
+  HttpOnly session cookie from the PIN pad (five wrong tries per five minutes), or an API key. Only
+  a SHA-256 of each key is stored, and a key can't create more keys.
 
-Stations and drinks are stored in `data/barsys.json`. Drinks match station ingredients by name
-(case-insensitive).
+## API and MCP
 
-## Protocol (worked out from the official app and the machine's replies)
+Interactive docs live at **`/api/docs`** (Swagger UI), with ReDoc at `/api/redoc` and the schema at
+`/api/openapi.json`. Create a key under **Maintenance → Apps and AI agents** and send it as
+`Authorization: Bearer bk_…`.
 
-BLE Nordic UART Service. The machine name starts with `BARSYS_`, and a name containing `360B`/`360W` means a Barsys 360.
+```bash
+# What can the bar make right now?
+curl -s http://bar.local:8420/api/state | jq '[.drinks[] | select(.missing == []) | .name]'
 
-- service `6e400001-b5a3-f393-e0a9-e50e24dcca9e`
-- write `6e400002-…` (write with response): ASCII command, no terminator
-- notify `6e400003-…`: ASCII replies
-- Request a large MTU (the app asks for 517). Pour frames are ~31+ bytes.
+# Pour a large margarita for Sam
+curl -s -X POST http://bar.local:8420/api/pour/drink/margarita \
+  -H 'content-type: application/json' -d '{"scale": 1.5, "who": "Sam"}'
+```
 
-### Commands
+The MCP server is at **`/mcp`** (streamable HTTP, stateless) and uses the same keys:
 
-| command | meaning |
+```bash
+claude mcp add --transport http pour-decisions http://bar.local:8420/mcp \
+  --header "Authorization: Bearer bk_…"
+```
+
+It offers 18 tools, from `get_bar_status` and `pour_drink` to `save_theme` and `apply_theme`. An
+agent can plan a whole party and then tell you which stations to refill.
+
+## The Bluetooth protocol
+
+The Barsys 360 speaks plain ASCII over the Nordic UART Service. This was worked out from the
+official Android app and by watching what the machine sends back. It's documented here because it's
+handy to have.
+
+| | UUID |
 |---|---|
-| `200,<st>,<ml>,<st>,<ml>,…` padded with `,0` to 15 fields | pour; station A=1 … F=6, quantity in ml |
-| `202` | cancel and reset |
-| `227,<st>,<ml>` | run one station (clean / flush / prime) |
-| `227,406` | pause |
-| `227,222` | stop dispensing |
-| `208100` | calibrate machine (ready-to-pour screen) |
-| `241,<name>` | rename device (model-specific final names; not exposed) |
-| `204/205/200/206,100,0…` | Shaker blade speed slow/med/fast/off (Shaker only) |
+| Service | `6e400001-b5a3-f393-e0a9-e50e24dcca9e` |
+| Write (with response) | `6e400002-b5a3-f393-e0a9-e50e24dcca9e` |
+| Notify | `6e400003-b5a3-f393-e0a9-e50e24dcca9e` |
 
-### Replies
+Ask for a large MTU (the app asks for 517); a pour frame is over 30 bytes.
 
-| reply | meaning |
+| Command | Meaning |
 |---|---|
-| `217,402` | waiting for an empty glass (repeats every ~2 s) |
-| `217,405`, `210,401` | no glass, or glass lifted |
-| `217,401` | glass detected, pouring |
-| `219,401` / `219,402` / `219,405` | resumed / glass placed again / glass lifted |
-| `221,402` / `221,405` | drink done, remove glass |
-| `221,401` | glass removed |
-| `227,406` / `227,496` | paused / glass removed while dispensing |
-| `202,401` / `202,409` | cancelled by app / cancelled on the machine |
-| `218,<st>,<status>` | now dispensing station st |
-| `<cmd>,<st>,401` | station st finished (`227,<st>,401` ends a single-pump run) |
-| `231,…` | station amount report (app updates station levels from it) |
-| `222,224,<12 values>,0,0,d` | end-of-pour report (values unconfirmed, maybe ml dispensed per slot) |
-| `DATA Flushed` | pour data cleared |
-| `200,401` | back to idle |
+| `200,<st>,<ml>,…` padded with `,0` to 15 fields | Pour. Stations A–F are 1–6, amounts in ml. |
+| `227,<st>,<ml>` | Run one station (prime, flush, drain). |
+| `227,406` / `227,222` | Pause / stop dispensing. |
+| `202` | Cancel and reset. |
+| `208100` | Calibrate the tray. |
 
-Observed after a `202` cancel: `202,401`, `221,405`, `221,401`, `222,224,…`, `DATA Flushed`, `200,401`.
+| Reply | Meaning |
+|---|---|
+| `217,402` | Waiting for a cup (repeats every ~2 s). |
+| `217,401` | Cup detected, pouring. |
+| `218,<st>,…` | Now pouring station `st`. |
+| `<cmd>,<st>,401` | Station `st` finished. |
+| `221,402` → `221,401` | Done, lift the cup → cup lifted. |
+| `227,406` / `227,496` | Paused / cup lifted mid-pour. |
+| `202,401` / `202,409` | Cancelled by the app / on the machine. |
+| `222,224,…` | End-of-pour report (fields not fully decoded). |
+| `200,401` | Idle. |
 
-Still to confirm with a real pour (liquid and a glass): the sequence during dispensing and the
-meaning of the `222` report. Capture with Android's Bluetooth HCI snoop log while using the
-official app.
+`barsys/protocol.py` has the full list, including the Barsys Shaker commands.
 
-## Party themes and the drink library
+## Development
 
-`barsys/library.py` holds ~70 recipes and 10 themes. Fizzy toppers, bitters and garnishes are
-in each recipe's `extra` (done by hand), so the six stations go to things the machine pours well.
-The planner (`library.plan`) tries every 6-ingredient set (top 18 candidates) and picks the one
-that makes the most drinks in the theme; ties keep what's already loaded, so fewer stations need
-swapping. Admin UI: **Stations → Plan a party**, and **Drinks → Browse the drink library**.
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+BARSYS_BLE=0 .venv/bin/uvicorn app:app --reload --port 8420   # no machine needed
+.venv/bin/ruff check .
+.venv/bin/pytest
+```
 
-## API, Swagger and MCP
+The tests cover the protocol encoder, the planner, the database (including the one-time import
+from the older JSON files), PIN sessions and API keys, the REST API and the MCP server. CI runs them
+on Python 3.12 and 3.13, checks the web app, and builds and boots the Docker image.
 
-* Swagger UI: `/api/docs` (ReDoc: `/api/redoc`, schema: `/api/openapi.json`).
-* API keys: **Maintenance → Apps and AI agents**. Send `Authorization: Bearer bk_…`.
-  Keys act as admin but can't create keys or change the PIN (PIN session only).
-  Only a SHA-256 of each key is stored, in `data/admin.json`.
-* MCP server (streamable HTTP, stateless JSON): `POST /mcp`, same Bearer key.
-  `claude mcp add --transport http pour-decisions http://<host>:8420/mcp --header "Authorization: Bearer bk_…"`
-  Tools: get_bar_status, list_menu, pour_drink, pour_custom, cancel_pour, set_station,
-  search_drink_library, add_drinks_to_menu, create_recipe, delete_recipe, list_themes,
-  plan_theme, apply_theme, run_pump.
-* Settings: `BARSYS_STATION_CAPACITY_ML` (default 750) caps single maintenance pump runs.
+```
+app.py               FastAPI app: REST API, WebSocket, MCP server
+barsys/client.py     BLE connection, discovery, reconnects
+barsys/protocol.py   Command encoder and reply parser
+barsys/db.py         SQLite schema, migrations and queries
+barsys/library.py    Built-in recipes, themes and the station planner
+barsys/auth.py       PIN, sessions and API keys
+static/              The web app (plain HTML, CSS and JavaScript, no build step)
+tests/               pytest suite
+```
 
 ## License
 
 MIT, see [LICENSE](LICENSE). The bundled Fredoka and Nunito fonts are under the SIL Open Font
-License (`static/fonts/OFL-*.txt`). Barsys is a trademark of its owner; this project is not
-affiliated with or endorsed by Barsys.
+License (`static/fonts/OFL-*.txt`).
+
+Barsys is a trademark of its owner. This project is not affiliated with or endorsed by Barsys.
+Drink responsibly, and pour decisions responsibly too.
