@@ -482,7 +482,7 @@ body.kiosk .menu-note h2{font-size:22px}
 @media (min-width:701px){.phone-only{display:none}}
 
 /* ---- party card (top of Party & stations) ---- */
-.party-band{padding-bottom:0}
+.party-band{display:flex;flex-direction:column;gap:18px}
 .party-card{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;padding:22px 26px;border-radius:var(--r);
   background:color-mix(in srgb,var(--c) 22%,var(--surface));border:3px solid var(--c)}
 .party-card h2{margin:2px 0 4px}
