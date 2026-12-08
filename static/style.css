@@ -502,6 +502,8 @@ body.kiosk .menu-note h2{font-size:22px}
 .cup-bar .btn{flex:none;white-space:nowrap}
 @media (max-width:700px){.cup-bar{bottom:calc(92px + env(safe-area-inset-bottom));width:calc(100vw - 24px)}}
 
+.log-follow{font-size:15px;flex:none}
+
 /* ---- guest QR code ---- */
 .qr-box{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap;margin:10px 0 18px}
 .qr-img{width:168px;height:168px;border-radius:16px;background:#fff;padding:8px;box-sizing:border-box;flex:none}

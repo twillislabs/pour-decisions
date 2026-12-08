@@ -1187,16 +1187,29 @@
     $("#multiTotal").textContent = fmt(t);
     $("#btnMulti").disabled = !t || !m().connected || t > state.limits.drink_ml;
   }
+  // Logs follow the newest line by default. Scrolling up pauses that; scrolling back to the
+  // bottom (or ticking Follow) resumes it.
+  const follow = { log: true, maintLog: true };
+  const followBox = (id) => $(`[data-follow="${id}"]`);
+  function toBottom(el) { el.scrollTop = el.scrollHeight; }
+  for (const id of Object.keys(follow)) {
+    const el = $("#" + id);
+    el.addEventListener("scroll", () => {
+      if (!el.clientHeight) return;                       // hidden page
+      follow[id] = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      followBox(id).checked = follow[id];
+    }, { passive: true });
+    followBox(id).addEventListener("change", (e) => { follow[id] = e.target.checked; if (follow[id]) toBottom(el); });
+  }
   function renderLog() {
     if (!state?.admin) return;
     for (const el of [$("#log"), $("#maintLog")]) {
-      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
       el.innerHTML = state.log.map((e) => {
         const t = new Date(e.ts * 1000).toLocaleTimeString();
         const arrow = e.dir === "tx" ? "→" : e.dir === "rx" ? "←" : "•";
         return `<div class="${esc(e.dir)}">${t} ${arrow} ${esc(e.text)}${e.meaning ? "  (" + esc(e.meaning) + ")" : ""}</div>`;
       }).join("");
-      if (atBottom) el.scrollTop = el.scrollHeight;
+      if (follow[el.id]) toBottom(el);
     }
   }
 
@@ -1314,7 +1327,10 @@
     $$(".view").forEach((s) => s.classList.toggle("on", s.id === "view-" + v));
     $("#view-" + v)?.scrollTo({ top: 0, behavior: again ? "smooth" : "instant" });
     $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
-    if (v === "log") { const el = $("#log"); el.scrollTop = el.scrollHeight; }
+    if (v === "log" || v === "maint") requestAnimationFrame(() => {
+      const el = $(v === "log" ? "#log" : "#maintLog");
+      if (follow[el.id]) toBottom(el);
+    });
     window.scrollTo({ top: 0, behavior: again ? "smooth" : "instant" });
     if (v === "drinks" && state && paged()) requestAnimationFrame(renderDrinks);
     if (v === "maint" && state?.admin) loadKeys();
