@@ -494,6 +494,14 @@ body.kiosk .menu-note h2{font-size:22px}
 .admin-menu button:hover,.admin-menu button:focus-visible{background:var(--surface2)}
 .admin-menu .am-out{margin-top:6px;border-top:2px solid var(--line);border-radius:0 0 12px 12px;color:var(--act)}
 
+/* ---- used cup on the tray ---- */
+.cup-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom));z-index:40;display:flex;align-items:center;gap:12px;
+  width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box;padding:10px 10px 10px 16px;border-radius:22px;background:var(--sun);color:var(--hero-ink);
+  border:3px solid var(--hero-ink);box-shadow:0 6px 0 var(--hero-ink);font-weight:800;font-size:15px}
+.cup-bar>svg{width:26px;height:26px;flex:none}
+.cup-bar .btn{flex:none;white-space:nowrap}
+@media (max-width:700px){.cup-bar{bottom:calc(92px + env(safe-area-inset-bottom));width:calc(100vw - 24px)}}
+
 /* ---- guest QR code ---- */
 .qr-box{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap;margin:10px 0 18px}
 .qr-img{width:168px;height:168px;border-radius:16px;background:#fff;padding:8px;box-sizing:border-box;flex:none}

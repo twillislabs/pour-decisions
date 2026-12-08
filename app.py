@@ -168,15 +168,21 @@ class Portion(BaseModel):
     ml: float = Field(ge=0, le=MAX_STATION_ML, description="Millilitres", examples=[45])
 
 
+CUP_READY = Field(False, description="Confirms an empty cup is on the tray. Needed after a drink, pump run "
+                  "or stopped pour left a used cup there (the response is 428 until then).")
+
+
 class CustomPour(BaseModel):
     portions: list[Portion]
     who: str = ""
     name: str = "Custom mix"
+    cup_ready: bool = CUP_READY
 
 
 class DrinkPour(BaseModel):
     scale: float = Field(1.0, ge=0.25, le=3.0, description="Size: 0.75 small, 1 regular, 1.5 large")
     who: str = Field("", description="Who it's for, shown on screen")
+    cup_ready: bool = CUP_READY
 
 
 class StationUpdate(BaseModel):
@@ -217,6 +223,7 @@ class ThemeIn(BaseModel):
 class Flush(BaseModel):
     station: str
     ml: float = Field(gt=0, le=STATION_CAPACITY_ML)
+    cup_ready: bool = CUP_READY
 
 
 class Raw(BaseModel):
@@ -270,6 +277,24 @@ def require_ready() -> None:
         raise HTTPException(409, f"Hang on, the machine is busy making a drink for {who}.")
 
 
+CUP_MSG = {
+    "drink": "There's a finished drink on the tray.",
+    "pump": "There's a cup on the tray from the last pump run.",
+    "stopped": "There's a cup on the tray from a pour that was stopped.",
+}
+
+
+async def require_empty_cup(cup_ready: bool) -> None:
+    """The machine starts pouring as soon as it senses anything on the tray, so a used cup must be
+    swapped first. 428 until someone confirms; confirming clears the flag."""
+    if not machine.cup_used:
+        return
+    if not cup_ready:
+        raise HTTPException(428, CUP_MSG.get(machine.cup_used, "There may be a used cup on the tray.")
+                            + " Swap it for an empty one, then try again.")
+    await machine.cup_swapped()
+
+
 def full_state(admin: bool) -> dict:
     smap = station_map()
     drinks = [{**d, "missing": drink_missing(d, smap),
@@ -300,7 +325,7 @@ async def push_state() -> None:
             sockets.pop(ws, None)
 
 
-async def do_pour(portions: list[tuple[str, float]], job: dict) -> dict:
+async def do_pour(portions: list[tuple[str, float]], job: dict, cup_ready: bool = False) -> dict:
     require_ready()
     total = sum(ml for _, ml in portions)
     if total <= 0:
@@ -310,6 +335,7 @@ async def do_pour(portions: list[tuple[str, float]], job: dict) -> dict:
     merged: dict[str, float] = {}
     for st, ml in portions:
         merged[st] = merged.get(st, 0) + ml
+    await require_empty_cup(cup_ready)
     try:
         await machine.pour([(s, round(ml)) for s, ml in merged.items()], job)
     except ValueError as e:
@@ -404,14 +430,21 @@ async def pour_drink_api(drink_id: str, body: DrinkPour):
         raise HTTPException(400, "Not loaded on the machine: " + ", ".join(missing))
     portions = [(smap[_norm(i["ingredient"])], i["ml"] * body.scale) for i in drink["ingredients"]]
     return await do_pour(portions, {"name": drink["name"], "who": body.who.strip()[:30],
-                                    "drink_id": drink_id, "scale": body.scale})
+                                    "drink_id": drink_id, "scale": body.scale}, body.cup_ready)
 
 
 @app.post("/api/pour/custom", tags=["guest"], summary="Pour your own mix by station")
 async def pour_custom_api(body: CustomPour):
     portions = [(x.station.upper(), x.ml) for x in body.portions if x.ml > 0]
     return await do_pour(portions, {"name": body.name[:40] or "Custom mix", "who": body.who.strip()[:30],
-                                    "portions": [{"station": s, "ml": m} for s, m in portions]})
+                                    "portions": [{"station": s, "ml": m} for s, m in portions]}, body.cup_ready)
+
+
+@app.post("/api/cup/ready", tags=["guest"], summary="Confirm an empty cup is on the tray")
+async def cup_ready_api():
+    """Clears the used-cup warning after a drink, pump run or stopped pour."""
+    await machine.cup_swapped()
+    return machine.state()
 
 
 @app.post("/api/cancel", tags=["guest"], summary="Cancel the current drink")
@@ -849,6 +882,7 @@ async def backup():
 @app.post("/api/maint/pump", dependencies=ADMIN, tags=["maintenance"], summary="Run one station's pump")
 async def maint_pump(body: Flush):
     require_connected()
+    await require_empty_cup(body.cup_ready)
     try:
         await machine.flush(body.station.upper(), body.ml,
                             {"name": f"Pump {body.station.upper()} · {body.ml:g} ml", "who": "maintenance"})
@@ -861,6 +895,7 @@ async def maint_pump(body: Flush):
 async def maint_pour(body: CustomPour):
     """Run several pumps in one frame (same as a drink, but skips the busy check)."""
     require_connected()
+    await require_empty_cup(body.cup_ready)
     portions = [(x.station.upper(), x.ml) for x in body.portions if x.ml > 0]
     try:
         await machine.pour(portions, {"name": "Several pumps", "who": "maintenance"})
@@ -878,7 +913,12 @@ async def maint_command(body: MaintCommand):
     if body.key == "reset":
         await machine.cancel()
     else:
+        if body.key == "stop" and machine._poured_anything():
+            machine.cup_used = "stopped"
         await machine.send(cmd)
+        if body.key == "stop":   # flow stopped: nothing is running any more
+            machine.pumps = {s: "idle" for s in p.STATIONS}
+            await machine._status()
     return {"ok": True, "sent": cmd}
 
 
@@ -993,7 +1033,7 @@ def _find_drink(drink: str) -> dict:
 
 def _brief_machine() -> dict:
     m = machine.state()
-    return {k: m.get(k) for k in ("connected", "phase", "status_text", "active_job")}
+    return {k: m.get(k) for k in ("connected", "phase", "status_text", "job", "cup_used")}
 
 
 @mcp_server.tool(annotations=RO)
@@ -1019,14 +1059,16 @@ def list_menu(ready_only: bool = False) -> list[dict]:
 
 
 @mcp_server.tool(annotations=ACT)
-async def pour_drink(drink: str, size: str = "regular", for_whom: str = "") -> dict:
+async def pour_drink(drink: str, size: str = "regular", for_whom: str = "", cup_ready: bool = False) -> dict:
     """Pour a drink from the menu by name or id. size is small, regular or large.
-    The machine then waits for a glass on the tray: tell the person to place one."""
+    The machine then waits for a glass on the tray: tell the person to place one.
+    If it says a used cup is on the tray, ask the person to swap it for an empty one,
+    then call again with cup_ready=true."""
     d = _find_drink(drink)
     scale = SIZES.get(size.lower())
     if scale is None:
         raise ToolError("size must be small, regular or large")
-    await _call(pour_drink_api(d["id"], DrinkPour(scale=scale, who=for_whom)))
+    await _call(pour_drink_api(d["id"], DrinkPour(scale=scale, who=for_whom, cup_ready=cup_ready)))
     hand = d.get("hand", [])
     before = [f"{h['item']}: {h['note']}" if h.get("note") else h["item"] for h in hand if h["when"] == "before"]
     after = [f"{h['item']}: {h['note']}" if h.get("note") else h["item"] for h in hand if h["when"] == "after"]
@@ -1037,9 +1079,12 @@ async def pour_drink(drink: str, size: str = "regular", for_whom: str = "") -> d
 
 
 @mcp_server.tool(annotations=ACT)
-async def pour_custom(portions: list[Portion], name: str = "Custom mix", for_whom: str = "") -> dict:
-    """Pour a custom mix: a list of {station: 'A'-'F', ml}. Check get_bar_status for what each station holds."""
-    await _call(pour_custom_api(CustomPour(portions=portions, name=name, who=for_whom)))
+async def pour_custom(portions: list[Portion], name: str = "Custom mix", for_whom: str = "",
+                      cup_ready: bool = False) -> dict:
+    """Pour a custom mix: a list of {station: 'A'-'F', ml}. Check get_bar_status for what each station holds.
+    If it says a used cup is on the tray, ask the person to swap it for an empty one,
+    then call again with cup_ready=true."""
+    await _call(pour_custom_api(CustomPour(portions=portions, name=name, who=for_whom, cup_ready=cup_ready)))
     return {"pouring": name, "next": "Put the mixer cup on the tray. It starts by itself.", "machine": _brief_machine()}
 
 
@@ -1179,9 +1224,11 @@ async def apply_theme(theme: str, library_ids: list[str] | None = None, replace_
 
 
 @mcp_server.tool(annotations=ACT)
-async def run_pump(station: str, ml: float) -> dict:
-    """Maintenance: run one station's pump for ml (for priming, draining or cleaning). Waits for a glass or jug on the tray."""
-    await _call(maint_pump(Flush(station=station, ml=ml)))
+async def run_pump(station: str, ml: float, cup_ready: bool = False) -> dict:
+    """Maintenance: run one station's pump for ml (for priming, draining or cleaning). Waits for a glass or jug on the tray.
+    If it says a used cup is on the tray, ask the person to swap it for an empty one,
+    then call again with cup_ready=true."""
+    await _call(maint_pump(Flush(station=station, ml=ml, cup_ready=cup_ready)))
     return {"running": station.upper(), "ml": ml, "next": "Put a jug or the mixer cup on the tray."}
 
 
