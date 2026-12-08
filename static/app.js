@@ -21,18 +21,21 @@
 
   // ---------- units: everything is stored and sent in ml; oz is display only ----------
   const OZ = 29.5735;
-  { const q = new URLSearchParams(location.search).get("unit"); if (q === "oz" || q === "ml") localStorage.setItem("barsys.unit", q); }
-  let unit = localStorage.getItem("barsys.unit") === "oz" ? "oz" : "ml";
+  // Each screen follows the bar's default (Maintenance → This bar) until someone taps the ml/oz switch on it.
+  { const q = new URLSearchParams(location.search).get("unit"); if (q === "oz" || q === "ml") localStorage.setItem("pd.unit", q); }
+  localStorage.removeItem("barsys.unit");
+  let unit = localStorage.getItem("pd.unit") || "oz";
   const trim = (s) => s.replace(/\.?0+$/, "");
   function fmt(ml) {
     if (unit === "ml") return `${Math.round(ml)} ml`;
-    const n = ml / OZ;
-    return `${trim(n < 1 ? n.toFixed(2) : n.toFixed(1))} oz`;
+    const n = Math.round((ml / OZ) * 20) / 20;   // nearest 0.05 oz hides ml rounding (30 ml shows as 1 oz)
+    return `${trim(n.toFixed(2))} oz`;
   }
-  const toDisp = (ml) => (unit === "oz" ? Math.round((ml / OZ) * 100) / 100 : Math.round(ml));
+  const toDisp = (ml) => (unit === "oz" ? Math.round((ml / OZ) * 20) / 20 : Math.round(ml));
   const toMl = (v) => Math.round(unit === "oz" ? v * OZ : v);
-  function setUnit(u) {
-    unit = u; localStorage.setItem("barsys.unit", u);
+  function setUnit(u, remember = true) {
+    unit = u;
+    if (remember) localStorage.setItem("pd.unit", u);
     $$("#btnUnit [data-u]").forEach((el) => el.classList.toggle("on", el.dataset.u === u));
     if (state) renderAll();
   }
@@ -295,7 +298,12 @@
     me.onopen = () => { ping = setInterval(() => me.readyState === 1 && me.send("ping"), 25000); };
     me.onmessage = (m) => {
       const e = JSON.parse(m.data);
-      if (e.type === "state") { state = e; state.log = state.log || []; renderAll(); }
+      if (e.type === "state") {
+        state = e; state.log = state.log || [];
+        if (!localStorage.getItem("pd.unit") && state.settings?.unit && state.settings.unit !== unit) setUnit(state.settings.unit, false);
+        renderAll();
+        if (state.admin && view === "library") refreshLibrary();
+      }
       else if (!state) return;
       else if (e.type === "status") { state.machine = e; renderLive(); }
       else if (e.type === "log") { state.log.push(e); if (state.log.length > 200) state.log.shift(); renderLog(); }
@@ -641,13 +649,14 @@
   }
   function renderLibrary() {
     const ready = lib.drinks.filter((d) => !d.missing.length).length;
-    const chips = [["ready", `Ready now (${ready})`], ["all", `All (${lib.drinks.length})`], ...(lib.saved?.length ? [["saved", `Your recipes (${lib.saved.length})`]] : []), ["zero", "No alcohol"], ...lib.themes.map((t) => [t.id, t.name])];
+    const mine = lib.drinks.filter((d) => !d.builtin).length;
+    const chips = [["ready", `Ready now (${ready})`], ["all", `All (${lib.drinks.length})`], ...(mine ? [["mine", `Your recipes (${mine})`]] : []), ["zero", "No alcohol"], ...lib.themes.map((t) => [t.id, t.name])];
     $("#libFilter").innerHTML = chips.map(([k, l]) => `<button type="button" role="tab" data-libf="${k}" class="${k === libFilter ? "on" : ""}" aria-selected="${k === libFilter}">${esc(l)}</button>`).join("");
     const th = lib.themes.find((t) => t.id === libFilter);
     let list = lib.drinks;
     if (libFilter === "ready") list = list.filter((d) => !d.missing.length);
     else if (libFilter === "zero") list = list.filter((d) => d.zero_proof);
-    else if (libFilter === "saved") list = lib.saved || [];
+    else if (libFilter === "mine") list = list.filter((d) => !d.builtin);
     else if (th) list = th.drinks.map((id) => lib.drinks.find((d) => d.id === id)).filter(Boolean);
     $("#libList").innerHTML = list.length ? list.map((d) => {
       const act = d.on_menu ? `<span class="tag-on">On the menu</span>`
@@ -660,6 +669,101 @@
         <div class="lib-act">${act}</div></div>`;
     }).join("") : `<div class="empty-state">Nothing here yet. ${libFilter === "ready" ? "Fill some stations, or pick a party theme." : ""}</div>`;
   }
+
+  // ---------- Library page: manage recipes and themes ----------
+  let lpTab = "recipes", lpFilter = "all", lpQuery = "", libTimer = null;
+  function refreshLibrary() { clearTimeout(libTimer); libTimer = setTimeout(async () => { try { lib = await api("GET", "/api/library"); renderLibPage(); renderThemes(); } catch {} }, 250); }
+  function renderLibPage() {
+    if (!lib) return;
+    $$("#libTabs [data-ltab]").forEach((b) => { b.classList.toggle("on", b.dataset.ltab === lpTab); b.setAttribute("aria-selected", b.dataset.ltab === lpTab); });
+    $("#lpRecipes").classList.toggle("hidden", lpTab !== "recipes");
+    $("#lpThemes").classList.toggle("hidden", lpTab !== "themes");
+    lpTab === "recipes" ? renderLibRecipes() : renderLibThemes();
+  }
+  function renderLibRecipes() {
+    const all = lib.drinks;
+    const count = (f) => all.filter(f).length;
+    const F = {
+      all: [`All (${all.length})`, () => true],
+      menu: [`On the menu (${count((d) => d.on_menu)})`, (d) => d.on_menu],
+      mine: [`Yours (${count((d) => !d.builtin)})`, (d) => !d.builtin],
+      edited: [`Edited (${count((d) => d.edited)})`, (d) => d.edited],
+      ready: [`Can make now (${count((d) => !d.missing.length)})`, (d) => !d.missing.length],
+      zero: ["No alcohol", (d) => d.zero_proof],
+    };
+    if (!F[lpFilter]) lpFilter = "all";
+    $("#lpFilter").innerHTML = Object.entries(F).map(([k, [l]]) => `<button type="button" role="tab" data-lpf="${k}" class="${k === lpFilter ? "on" : ""}" aria-selected="${k === lpFilter}">${esc(l)}</button>`).join("");
+    const q = lpQuery.trim().toLowerCase();
+    const list = all.filter(F[lpFilter][1]).filter((d) => !q || d.name.toLowerCase().includes(q) || d.ingredients.some((i) => i.ingredient.toLowerCase().includes(q)));
+    $("#lpList").innerHTML = list.length ? list.map((d) => {
+      const badges = [d.builtin ? (d.edited ? `<span class="lb ed">Edited</span>` : `<span class="lb">Built-in</span>`) : `<span class="lb mine">Yours</span>`,
+        d.zero_proof ? `<span class="zero">No alcohol</span>` : ""].join("");
+      const status = d.missing.length ? `<span class="need">Needs ${esc(d.missing.join(", "))}</span>` : `<span class="ready">Ready to pour</span>`;
+      return `<div class="lib-row" style="--c:${esc(d.color)}"><div class="lib-glass">${glassHTML(drinkLayers(d), { garnish: garnishFor(d) })}</div>
+        <div class="lib-text"><div class="lb-title"><b>${esc(d.name)}</b>${badges}</div>
+          <span class="lib-ings">${d.ingredients.map((i) => `${esc(i.ingredient)} ${fmt(i.ml)}`).join(" · ")}</span>
+          ${handSummary(d) ? `<span class="lib-extra">By hand: ${esc(handSummary(d))}</span>` : ""}${status}</div>
+        <div class="lib-act">
+          ${d.on_menu ? `<button type="button" class="btn quiet small on-menu" data-lpoff="${esc(d.id)}" title="Take it off the menu">On the menu ✓</button>`
+            : `<button type="button" class="btn go small" data-lpon="${esc(d.id)}">Add to menu</button>`}
+          <button type="button" class="btn quiet small" data-lpedit="${esc(d.id)}">Edit</button>
+        </div></div>`;
+    }).join("") : `<div class="empty-state">${q ? "Nothing matches that search." : "Nothing here yet."}</div>`;
+  }
+  function renderLibThemes() {
+    const names = Object.fromEntries(lib.drinks.map((d) => [d.id, d.name]));
+    $("#ltList").innerHTML = lib.themes.length ? lib.themes.map((t) => `<div class="theme-row" style="--c:${esc(t.color)}">
+        <div class="tr-head"><b>${esc(t.name)}</b>${t.builtin ? `<span class="lb">Built-in</span>` : `<span class="lb mine">Yours</span>`}${state.theme?.id === t.id ? `<span class="lb live">Loaded now</span>` : ""}</div>
+        <span class="sub">${esc(t.tagline || "")}</span>
+        <span class="tr-drinks">${t.drinks.length ? t.drinks.map((i) => esc(names[i] || i)).join(" · ") : "No drinks yet"}</span>
+        <div class="tr-act"><button type="button" class="btn go small" data-ltload="${esc(t.id)}" ${t.drinks.length ? "" : "disabled"}>Plan this party</button>
+          <button type="button" class="btn quiet small" data-ltedit="${esc(t.id)}">Edit</button></div></div>`).join("")
+      : `<div class="empty-state">No themes. Make one, or bring back the built-ins.</div>`;
+  }
+
+  // theme editor
+  let tEdit = null, tColor = SWATCHES[0], tIds = [], tTimer = null;
+  function openTheme(t) {
+    tEdit = t ? t.id : null; tColor = t?.color || SWATCHES[Math.floor(Math.random() * SWATCHES.length)]; tIds = [...(t?.drinks || [])];
+    $("#tTitle").textContent = t ? "Edit theme" : "New theme";
+    $("#tName").value = t?.name || ""; $("#tTag").value = t?.tagline || ""; $("#tSearch").value = "";
+    $("#tDelete").classList.toggle("hidden", !t);
+    renderThemeEditor(); $("#themeDlg").showModal();
+  }
+  function renderThemeEditor() {
+    const list = SWATCHES.includes(tColor) ? SWATCHES : [tColor, ...SWATCHES];
+    $("#tColors").innerHTML = list.map((c) => `<button type="button" data-tcolor="${c}" style="--c:${c}" class="${c === tColor ? "on" : ""}" aria-label="Colour ${c}"></button>`).join("");
+    const by = Object.fromEntries(lib.drinks.map((d) => [d.id, d]));
+    $("#tChosen").innerHTML = tIds.map((id, n) => `<li style="--c:${esc(by[id]?.color || "#ccc")}"><i></i><b>${esc(by[id]?.name || id)}</b>
+      <button type="button" class="mini-btn" data-tup="${n}" ${n ? "" : "disabled"} aria-label="Move up">↑</button>
+      <button type="button" class="mini-btn" data-tdrop="${n}" aria-label="Remove">×</button></li>`).join("") || `<li class="t-empty">No drinks yet. Search below to add some.</li>`;
+    const q = $("#tSearch").value.trim().toLowerCase();
+    const hits = lib.drinks.filter((d) => !tIds.includes(d.id) && (!q || d.name.toLowerCase().includes(q) || d.ingredients.some((i) => i.ingredient.toLowerCase().includes(q)))).slice(0, q ? 30 : 12);
+    $("#tResults").innerHTML = hits.map((d) => `<button type="button" data-tadd="${esc(d.id)}" style="--c:${esc(d.color)}"><i></i>${esc(d.name)}<small>${esc(d.ingredients.map((i) => i.ingredient).join(", "))}</small></button>`).join("");
+    clearTimeout(tTimer);
+    if (!tIds.length) { $("#tCover").textContent = ""; return; }
+    tTimer = setTimeout(async () => {
+      try {
+        const r = await api("POST", "/api/plan", { drink_ids: tIds });
+        $("#tCover").innerHTML = `Six stations can make <b>${r.covered} of ${r.total}</b> of these.` + (r.covered < r.total ? " Drinks lower in the list are the first to miss out." : "");
+      } catch { $("#tCover").textContent = ""; }
+    }, 300);
+  }
+  $("#tSearch").oninput = () => renderThemeEditor();
+  $("#themeForm").onsubmit = (e) => {
+    e.preventDefault();
+    const body = { name: $("#tName").value.trim(), tagline: $("#tTag").value.trim(), color: tColor, drinks: tIds };
+    act(async () => { await api(tEdit ? "PUT" : "POST", tEdit ? `/api/themes/${tEdit}` : "/api/themes", body); $("#themeDlg").close(); refreshLibrary(); }, "Theme saved");
+  };
+  $("#tDelete").onclick = async () => {
+    if (!(await ask({ title: "Delete this theme?", text: "Only the theme goes. Its drinks stay in the library.", ok: "Delete theme", danger: true }))) return;
+    act(async () => { await api("DELETE", `/api/themes/${tEdit}`); $("#themeDlg").close(); refreshLibrary(); }, "Theme deleted");
+  };
+  $("#lpSearch").oninput = (e) => { lpQuery = e.target.value; renderLibRecipes(); };
+  $("#lpNew").onclick = () => openEditor(null, "library");
+  $("#ltNew").onclick = () => openTheme(null);
+  $("#lpRestore").onclick = () => act(async () => { const r = await api("POST", "/api/recipes/restore"); refreshLibrary();
+    toast(r.recipes.length || r.themes.length ? `Brought back ${r.recipes.length} recipe${r.recipes.length === 1 ? "" : "s"} and ${r.themes.length} theme${r.themes.length === 1 ? "" : "s"}` : "All the built-ins are already here"); });
 
   // ---------- party planner (admin) ----------
   let plan = null, planTheme = null, planIds = null, planBusy = false, menuMode = "replace";
@@ -770,6 +874,7 @@
     $("#wakeToggle").checked = wakeWanted();
     $$("#pumpGrid .stepper").forEach(syncStepper);
     renderPumpStates(); updateMultiTotal(); renderMachine();
+    $$("#barUnit [data-barunit]").forEach((b) => b.classList.toggle("on", b.dataset.barunit === (state.settings?.unit || "oz")));
   }
   function renderPumpStates() {
     if (!state?.admin) return;
@@ -831,7 +936,9 @@
     garnish: [{ item: "", note: "Garnish", when: "after" }],
     blank: [{ item: "", note: "", when: "after" }],
   };
-  function openEditor(d) {
+  let editCtx = "menu", editPrev = null;
+  function openEditor(d, ctx = "menu") {
+    editCtx = ctx; editPrev = d || null;
     editingId = d ? d.id : null;
     editColor = d ? d.color : SWATCHES[Math.floor(Math.random() * SWATCHES.length)];
     $("#eTitle").textContent = d ? "Edit drink" : "New drink";
@@ -843,6 +950,15 @@
     $("#eIngs").innerHTML = "";
     (d ? d.ingredients : [undefined, undefined]).forEach(ingRow);
     renderSwatches();
+    // where it lives: new recipes choose; built-ins always stay in the library
+    $("#eMenuRow").classList.toggle("hidden", !!d);
+    $("#eMenu").checked = ctx === "menu";
+    $("#eLib").checked = d ? d.in_library !== false : true;
+    $("#eLib").disabled = !!d?.builtin;
+    $("#eLibRow").classList.toggle("hidden", !!d?.builtin);
+    eLibNote();
+    $("#eRemove").classList.toggle("hidden", !(d && d.on_menu !== false && ctx === "menu"));
+    $("#eReset").classList.toggle("hidden", !d?.edited);
     $("#eDelete").classList.toggle("hidden", !d);
     $("#editDlg").showModal();
   }
@@ -897,6 +1013,7 @@
   // ---------- views ----------
   function show(v) {
     if (v === "bottles" && state?.admin) { if (!lib) loadLibrary().then(renderThemes); else renderThemes(); }
+    if (v === "library" && state?.admin) { if (lib) renderLibPage(); refreshLibrary(); }
     view = v;
     $$(".view").forEach((s) => s.classList.toggle("on", s.id === "view-" + v));
     $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
@@ -951,7 +1068,20 @@
     const t = e.target.closest("button"); if (!t || !state) return;
     if (t.dataset.sd && e.detail === 0) stepOnce(t);   // keyboard Enter/Space on a stepper button
     else if (t.dataset.drink) openDetail(t.dataset.drink);
-    else if (t.id === "btnNewDrink") openEditor(null);
+    else if (t.id === "btnNewDrink") $("#addDlg").showModal();
+    else if (t.dataset.addpick) { $("#addDlg").close(); t.dataset.addpick === "new" ? openEditor(null, "menu") : $("#btnLibrary").click(); }
+    else if (t.dataset.ltab) { lpTab = t.dataset.ltab; renderLibPage(); }
+    else if (t.dataset.lpf) { lpFilter = t.dataset.lpf; renderLibRecipes(); }
+    else if (t.dataset.lpon) act(async () => { const r = await api("POST", "/api/menu", { ids: [t.dataset.lpon] }); refreshLibrary(); return r; }, "Added to the menu");
+    else if (t.dataset.lpoff) act(async () => { const r = await api("DELETE", `/api/menu/${t.dataset.lpoff}`); refreshLibrary(); return r; }, "Taken off the menu");
+    else if (t.dataset.lpedit) openEditor(lib.drinks.find((d) => d.id === t.dataset.lpedit), "library");
+    else if (t.dataset.ltedit) openTheme(lib.themes.find((x) => x.id === t.dataset.ltedit));
+    else if (t.dataset.ltload) { planTheme = t.dataset.ltload; planIds = null; show("bottles"); renderThemes(); makePlan(); setTimeout(() => $("#planner").scrollIntoView({ behavior: "smooth" }), 30); }
+    else if (t.dataset.tcolor) { tColor = t.dataset.tcolor; renderThemeEditor(); }
+    else if (t.dataset.tadd) { tIds.push(t.dataset.tadd); renderThemeEditor(); }
+    else if (t.dataset.tdrop !== undefined) { tIds.splice(+t.dataset.tdrop, 1); renderThemeEditor(); }
+    else if (t.dataset.tup !== undefined) { const n = +t.dataset.tup; [tIds[n - 1], tIds[n]] = [tIds[n], tIds[n - 1]]; renderThemeEditor(); }
+    else if (t.dataset.barunit) act(() => api("PUT", "/api/settings", { unit: t.dataset.barunit }), `Bar default: ${t.dataset.barunit}`);
     else if (t.dataset.who !== undefined && t.classList.contains("who-chip")) setWho(t.dataset.who === who() ? "" : t.dataset.who);
     else if (t.id === "whoAdd") {
       ask({ title: "Who's drinking?", text: "Add a name once and tap it next time.", ok: "Add", input: { placeholder: "Name" } })
@@ -984,7 +1114,7 @@
         .then((y) => y && act(async () => { await api("DELETE", `/api/keys/${id}`); $("#newKey").classList.add("hidden"); loadKeys(); }, "Key revoked"));
     }
     else if (t.dataset.libf) { libFilter = t.dataset.libf; renderLibrary(); }
-    else if (t.dataset.libadd) act(async () => { const r = await api("POST", "/api/library/add", { ids: [t.dataset.libadd] }); await loadLibrary(); return r; }, "Added to the menu");
+    else if (t.dataset.libadd) act(async () => { const r = await api("POST", "/api/menu", { ids: [t.dataset.libadd] }); await loadLibrary(); return r; }, "Added to the menu");
     else if (t.dataset.theme) { planTheme = t.dataset.theme; planIds = null; renderThemes(); makePlan(); }
     else if (t.dataset.pdrink) {
       const theme = lib.themes.find((x) => x.id === planTheme), id = t.dataset.pdrink;
@@ -1072,19 +1202,38 @@
   $("#btnChangePin").onclick = () => openPin("change");
   $("#btnLogout").onclick = async () => { await act(() => api("POST", "/api/admin/logout"), "Signed out"); show("drinks"); reconnect(); };
 
+  function eLibNote() {
+    const lib_ = $("#eLib").checked, menu = editingId ? editPrev?.on_menu : $("#eMenu").checked;
+    $("#eLibNote").textContent = !lib_ && !menu ? "Pick at least one: the menu or the library." :
+      !lib_ ? "Menu only: it's deleted when it comes off the menu." : "";
+  }
+  $("#eLib").onchange = eLibNote; $("#eMenu").onchange = eLibNote;
   $("#editForm").onsubmit = (e) => {
     e.preventDefault();
     const ingredients = $$("#eIngs .e-ing").map((r) => { const [n, q] = r.querySelectorAll("input"); return { ingredient: n.value.trim(), ml: +q.dataset.ml }; }).filter((i) => i.ingredient && i.ml > 0);
     if (!ingredients.length) return toast("Add at least one ingredient", true);
-    const prev = editingId && state.drinks.find((x) => x.id === editingId);
+    const prev = editPrev;
     const hand = $$("#eHand .e-hand-row").map((r) => ({ item: r.querySelector(".h-item").value.trim(), note: r.querySelector(".h-note").value.trim(), when: r.querySelector("[data-when].on")?.dataset.when || "after" })).filter((h) => h.item);
-    const body = { name: $("#eName").value.trim(), description: $("#eDesc").value.trim(), extra: $("#eExtra").value.trim(), hand, source: prev?.source || "", color: editColor, ingredients };
-    act(async () => { await api(editingId ? "PUT" : "POST", editingId ? `/api/drinks/${editingId}` : "/api/drinks", body); $("#editDlg").close(); }, "Saved");
+    const body = { name: $("#eName").value.trim(), description: $("#eDesc").value.trim(), extra: $("#eExtra").value.trim(), hand,
+      serve: prev?.serve || "none", zero_proof: !!prev?.zero_proof, color: editColor, ingredients,
+      on_menu: editingId ? !!prev?.on_menu : $("#eMenu").checked, in_library: $("#eLib").checked };
+    if (!body.on_menu && !body.in_library) return toast("Put it on the menu, keep it in the library, or both", true);
+    act(async () => { await api(editingId ? "PUT" : "POST", editingId ? `/api/recipes/${editingId}` : "/api/recipes", body); $("#editDlg").close(); refreshLibrary(); }, "Saved");
+  };
+  $("#eRemove").onclick = () => {
+    const menuOnly = editPrev && editPrev.in_library === false;
+    const go = () => act(async () => { await api("DELETE", `/api/menu/${editingId}`); $("#editDlg").close(); refreshLibrary(); }, menuOnly ? "Removed and deleted" : "Taken off the menu");
+    if (!menuOnly) return go();
+    ask({ title: "Take it off the menu?", text: "This recipe isn't kept in the library, so it will be deleted. Tick \"Keep it in the drink library\" first to keep it.", ok: "Remove and delete", danger: true }).then((y) => y && go());
+  };
+  $("#eReset").onclick = async () => {
+    if (!(await ask({ title: "Undo your changes?", text: "The recipe goes back to the built-in version.", ok: "Undo changes" }))) return;
+    act(async () => { await api("POST", `/api/recipes/${editingId}/reset`); $("#editDlg").close(); refreshLibrary(); }, "Back to the original");
   };
   $("#eAdd").onclick = () => ingRow();
   $("#eDelete").onclick = async () => {
-    if (!editingId || !(await ask({ title: "Delete this drink?", text: "It goes for everyone. Built-in drinks can be added back from the library.", ok: "Delete", danger: true }))) return;
-    act(async () => { await api("DELETE", `/api/drinks/${editingId}`); $("#editDlg").close(); }, "Deleted");
+    if (!editingId || !(await ask({ title: "Delete this recipe everywhere?", text: "It comes off the menu and out of the library and every theme." + (editPrev?.builtin ? " Built-in recipes can be brought back from the Library page." : ""), ok: "Delete everywhere", danger: true }))) return;
+    act(async () => { await api("DELETE", `/api/recipes/${editingId}`); $("#editDlg").close(); refreshLibrary(); }, "Deleted");
   };
 
   $("#btnUnit").onclick = () => setUnit(unit === "ml" ? "oz" : "ml");

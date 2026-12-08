@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
+import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,12 +16,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from barsys import library as lib
 from barsys import protocol as p
 from barsys.auth import COOKIE, SESSION_DAYS, Auth
 from barsys.client import BarsysClient
-from barsys.store import Store
+from barsys.db import Database, NotFound, norm
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -34,39 +37,20 @@ STATION_CAPACITY_ML = float(os.getenv("BARSYS_STATION_CAPACITY_ML", "750"))
 ADMIN_PIN = os.getenv("BARSYS_ADMIN_PIN") or os.getenv("BARSYS_MAINT_PIN", "")
 SECURE_COOKIE = os.getenv("BARSYS_SECURE_COOKIE", "0") == "1"   # set to 1 when served over https
 
-store = Store(DATA_DIR / "barsys.json")
+db = Database(DATA_DIR / "pour-decisions.db")
+db.seed_builtins()                 # new built-in recipes/themes from library.py, once each
+if db.import_json(DATA_DIR):       # first run after the JSON-file versions
+    logging.getLogger("barsys").info("Imported barsys.json/admin.json into the database")
+auth = Auth(db, ADMIN_PIN)
 
 
-HAND_VERSION = 2   # 2: everything is mixed in the stirrer cup; ice goes in the serving glass
-
-
-def _migrate(d: dict) -> None:
-    by_name = {" ".join(x["name"].lower().split()): x for x in lib.DRINKS}
-    redo = d.get("hand_version", 1) < HAND_VERSION
-    d["hand_version"] = HAND_VERSION
-    for x in d.get("drinks", []) + d.get("saved", []):
-        if "hand" in x and not redo:
-            continue
-        if "hand" in x:   # own recipes: drop shaker/mixing-glass steps that the stirrer cup replaces
-            x["hand"] = [h for h in x["hand"] if h["item"].lower() not in ("shaker tin", "mixing glass")]
-        src = lib.BY_ID.get(x.get("source", "")) or by_name.get(" ".join(x["name"].lower().split()))
-        if src and [i["ingredient"] for i in x["ingredients"]] == [i["ingredient"] for i in src["ingredients"]]:
-            x["hand"], x["extra"] = src["hand"], ""
-        else:
-            x.setdefault("hand", [])
-
-
-store.update(_migrate)
-auth = Auth(DATA_DIR, ADMIN_PIN)
 def _remember_machine(rec: dict | None) -> None:
-    def fn(d):
-        d["machine"] = rec
-    store.update(fn)
+    db.set("machine", rec)
 
 
 machine = BarsysClient(address=(os.getenv("BARSYS_ADDRESS") or "").upper() or None,
                        name_prefix=os.getenv("BARSYS_NAME_PREFIX", "BARSYS"),
-                       remembered=store.read().get("machine"), on_remember=_remember_machine)
+                       remembered=db.get("machine"), on_remember=_remember_machine)
 sockets: dict[WebSocket, bool] = {}   # websocket -> is admin
 
 
@@ -84,13 +68,51 @@ async def broadcast(evt: dict) -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     machine.subscribe(broadcast)
-    machine.start()
+    if os.getenv("BARSYS_BLE", "1") != "0":   # 0 = no Bluetooth (tests, CI, UI work without a machine)
+        machine.start()
     async with mcp_server.session_manager.run():
         yield
     await machine.stop()
 
 
-app = FastAPI(title="Pour Decisions API", version="1.0", description="\nControl a **Barsys 360** cocktail machine over the house network: see what's loaded, pour drinks,\nmanage recipes and stations, plan party themes and run maintenance.\n\n### Authentication\n* **Guest** endpoints (read state, pour a drink from the menu, mix your own, cancel) need no key,\n  just like the touch screen.\n* Everything else needs an **admin**: either the browser session cookie from the PIN pad, or an\n  **API key** sent as `Authorization: Bearer bk_…`. Create keys in the web app under\n  **Maintenance → Apps and AI agents**. Click **Authorize** above and paste one to try calls here.\n\n### Pouring\nPour calls return straight away. The machine then waits until it senses a glass on the tray, pours,\nand asks for the glass to be lifted. Follow progress with `GET /api/state` (field `machine.phase`:\n`waiting_glass → pouring → remove_glass → done`) or the `/ws` WebSocket, which pushes the full state\non every change. Only one drink runs at a time; a second pour gets **409**.\n\n### Units\nAll amounts are **millilitres**. Stations are letters **A–F**.\n\n### AI agents (MCP)\nAn MCP server is built in at **`/mcp`** (streamable HTTP). It uses the same API keys as a Bearer token.\n", openapi_tags=[{'name': 'guest', 'description': 'What anyone at the bar can do. No key needed.'}, {'name': 'stations', 'description': "What's loaded in stations A–F. Admin."}, {'name': 'recipes', 'description': 'The drinks menu. Admin.'}, {'name': 'library', 'description': 'Built-in recipes, party themes and the station planner.'}, {'name': 'maintenance', 'description': 'Direct machine control: pumps, stop, calibrate, raw commands. Admin.'}, {'name': 'admin', 'description': 'PIN sessions and API keys.'}, {'name': 'system', 'description': 'Health check.'}],
+API_DESCRIPTION = """
+Control a **Barsys 360** cocktail machine over the house network: see what's loaded, pour drinks,
+manage recipes and stations, plan party themes and run maintenance.
+
+### Authentication
+* **Guest** endpoints (read state, pour a drink from the menu, mix your own, cancel) need no key,
+  just like the touch screen.
+* Everything else needs an **admin**: either the browser session cookie from the PIN pad, or an
+  **API key** sent as `Authorization: Bearer bk_…`. Create keys in the web app under
+  **Maintenance → Apps and AI agents**. Click **Authorize** above and paste one to try calls here.
+
+### Pouring
+Pour calls return straight away. The machine then waits until it senses a glass on the tray, pours,
+and asks for the glass to be lifted. Follow progress with `GET /api/state` (field `machine.phase`:
+`waiting_glass → pouring → remove_glass → done`) or the `/ws` WebSocket, which pushes the full state
+on every change. Only one drink runs at a time; a second pour gets **409**.
+
+### Units
+All amounts are **millilitres**. Stations are letters **A–F**.
+
+### AI agents (MCP)
+An MCP server is built in at **`/mcp`** (streamable HTTP). It uses the same API keys as a Bearer token.
+"""
+
+OPENAPI_TAGS = [
+    {"name": "guest", "description": "What anyone at the bar can do. No key needed."},
+    {"name": "stations", "description": "What's loaded in stations A–F. Admin."},
+    {"name": "recipes", "description": "What is on the drinks menu. Admin."},
+    {"name": "library",
+     "description": ("Every recipe (built-in and your own), party themes and the station planner. "
+                     "Reading is open; changes need admin.")},
+    {"name": "maintenance", "description": "Direct machine control: pumps, stop, calibrate, raw commands. Admin."},
+    {"name": "admin", "description": "PIN sessions and API keys."},
+    {"name": "system", "description": "Health check."},
+]
+
+
+app = FastAPI(title="Pour Decisions API", version="1.0", description=API_DESCRIPTION, openapi_tags=OPENAPI_TAGS,
               lifespan=lifespan, docs_url="/api/docs", redoc_url="/api/redoc", openapi_url="/api/openapi.json",
               swagger_ui_parameters={"persistAuthorization": True, "defaultModelsExpandDepth": 0})
 
@@ -161,14 +183,24 @@ class HandItem(BaseModel):
     when: str = Field("after", pattern="^(before|after)$", description="'before' the machine pours, or 'after' to finish")
 
 
-class Drink(BaseModel):
+class RecipeIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     color: str = Field("#ff4f8b", pattern=r"^#[0-9a-fA-F]{6}$")
     description: str = Field("", max_length=140)
-    hand: list["HandItem"] = Field([], max_length=12, description="Ingredients and steps done by hand: ice, toppers, garnishes")
+    ingredients: list[Ingredient] = Field(min_length=1, max_length=6, description="What the machine pours, for a regular size")
+    hand: list[HandItem] = Field([], max_length=12, description="Ingredients and steps done by hand: ice, toppers, garnishes")
     extra: str = Field("", max_length=200, description="Any other note, e.g. 'Serve in a coupe.'")
-    source: str = Field("", max_length=60, description="Library id this drink came from, if any")
-    ingredients: list[Ingredient] = Field(min_length=1, max_length=6)
+    serve: str = Field("none", pattern="^(rocks|tall|shaken|stirred|none)$", description="How it's served")
+    zero_proof: bool = False
+    on_menu: bool = Field(True, description="Create only: put it on the menu now")
+    in_library: bool = Field(True, description="Keep it in the library (otherwise it's deleted when it leaves the menu)")
+
+
+class ThemeIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    tagline: str = Field("", max_length=80)
+    color: str = Field("#ff4f8b", pattern=r"^#[0-9a-fA-F]{6}$")
+    drinks: list[str] = Field([], max_length=40, description="Recipe ids, most important first")
 
 
 class Flush(BaseModel):
@@ -189,14 +221,12 @@ class MaintCommand(BaseModel):
 
 
 # ---- helpers -----------------------------------------------------------------
-def _norm(s: str) -> str:
-    return " ".join(s.lower().split())
+_norm = norm
 
 
 def station_map() -> dict[str, str]:
     """ingredient name (normalised) -> station letter"""
-    return {_norm(st["ingredient"]): letter
-            for letter, st in store.read()["stations"].items() if st.get("ingredient")}
+    return {norm(st["ingredient"]): letter for letter, st in db.stations().items() if st["ingredient"]}
 
 
 def drink_missing(drink: dict, smap: dict[str, str]) -> list[str]:
@@ -204,7 +234,8 @@ def drink_missing(drink: dict, smap: dict[str, str]) -> list[str]:
 
 
 # Fresh ingredients go off in the lines; the official app blocks pouring after 24 h.
-PERISHABLE = re.compile(r"juice|lime|lemon|orange|grapefruit|cranberr|pineapple|cream|milk|egg|pur[eé]e|coconut|fresh|smoothie|tomato", re.I)
+PERISHABLE = re.compile(r"juice|lime|lemon|orange|grapefruit|cranberr|pineapple|cream|milk|egg|pur[eé]e|coconut"
+                        r"|fresh|smoothie|tomato", re.I)
 STALE_AFTER = 24 * 3600
 
 
@@ -229,13 +260,14 @@ def require_ready() -> None:
 
 
 def full_state(admin: bool) -> dict:
-    data = store.read()
     smap = station_map()
     drinks = [{**d, "missing": drink_missing(d, smap),
-               "total_ml": sum(i["ml"] for i in d["ingredients"])} for d in data["drinks"]]
-    stations = {k: station_info(v) for k, v in data["stations"].items()}
-    th = lib.THEME_BY_ID.get(data.get("theme") or "")
-    out = {"theme": {"id": th["id"], "name": th["name"], "color": th["color"]} if th else None,"machine": machine.state(), "stations": stations, "drinks": drinks,
+               "total_ml": sum(i["ml"] for i in d["ingredients"])} for d in db.menu()]
+    stations = {k: station_info(v) for k, v in db.stations().items()}
+    th = next((t for t in db.themes() if t["id"] == db.get("theme")), None)
+    out = {"theme": {"id": th["id"], "name": th["name"], "color": th["color"]} if th else None,
+           "machine": machine.state(), "stations": stations, "drinks": drinks,
+           "settings": {"unit": db.get("unit", "oz")},
            "limits": {"drink_ml": MAX_DRINK_ML, "station_ml": MAX_STATION_ML, "capacity_ml": STATION_CAPACITY_ML},
            "admin": admin, "admin_configured": auth.configured, "pin_from_env": auth.pin_from_env}
     if admin:
@@ -268,9 +300,9 @@ async def do_pour(portions: list[tuple[str, float]], job: dict) -> dict:
     try:
         await machine.pour([(s, round(ml)) for s, ml in merged.items()], job)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from None
     except ConnectionError as e:
-        raise HTTPException(503, str(e))
+        raise HTTPException(503, str(e)) from None
     return machine.state()
 
 
@@ -350,7 +382,7 @@ async def get_state(request: Request):
 
 @app.post("/api/pour/drink/{drink_id}", tags=["guest"], summary="Pour a drink from the menu")
 async def pour_drink_api(drink_id: str, body: DrinkPour):
-    drink = next((d for d in store.read()["drinks"] if d["id"] == drink_id), None)
+    drink = next((d for d in db.menu() if d["id"] == drink_id), None)
     if not drink:
         raise HTTPException(404, "Drink not found")
     smap = station_map()
@@ -385,26 +417,23 @@ async def dismiss():
     return machine.state()
 
 
-# ---- admin: bar setup + recipes ------------------------------------------------------
+# ---- admin: bar setup ------------------------------------------------------------------
 @app.put("/api/stations/{letter}", dependencies=ADMIN, tags=["stations"], summary="Set what's in a station")
 async def set_station_api(letter: str, body: StationUpdate):
     letter = letter.upper()
     if letter not in p.STATIONS:
         raise HTTPException(404, "Unknown station")
     new = body.ingredient.strip()
-
-    def fn(d):
-        old = d["stations"].get(letter, {})
-        same = old.get("ingredient", "").lower() == new.lower()
-        d["stations"][letter] = {"ingredient": new,
-                                 "loaded_at": old.get("loaded_at") if same else (time.time() if new else None)}
-    store.update(fn)
+    with db.tx():
+        old = db.stations()[letter]
+        same = old["ingredient"].lower() == new.lower()
+        db.set_station(letter, new, old["loaded_at"] if same else (time.time() if new else None))
     await push_state()
     return {"ok": True}
 
 
 class Unload(BaseModel):
-    clear_menu: bool = Field(True, description="Also take every drink off the menu (own recipes are kept on the shelf)")
+    clear_menu: bool = Field(True, description="Also take every drink off the menu (recipes stay in the library)")
 
 
 @app.post("/api/unload", dependencies=ADMIN, tags=["stations"], summary="Unload everything: clear all stations")
@@ -412,18 +441,15 @@ async def unload_all(body: Unload = Unload()):
     """Marks all six stations empty, ends the theme, and (by default) clears the menu.
     Returns what was in each station so someone can drain them at the machine."""
     out = {"was": {}, "menu_cleared": False}
-
-    def fn(d):
-        for s in p.STATIONS:
-            ing = d["stations"].get(s, {}).get("ingredient", "")
-            if ing:
-                out["was"][s] = ing
-            d["stations"][s] = {"ingredient": "", "loaded_at": None}
-        d["theme"] = None
+    with db.tx():
+        for s, st in db.stations().items():
+            if st["ingredient"]:
+                out["was"][s] = st["ingredient"]
+            db.set_station(s, "", None)
+        db.set("theme", None)
         if body.clear_menu:
-            _clear_menu(d)
+            db.clear_menu()
             out["menu_cleared"] = True
-    store.update(fn)
     await push_state()
     return out
 
@@ -434,194 +460,256 @@ async def station_refilled(letter: str):
     letter = letter.upper()
     if letter not in p.STATIONS:
         raise HTTPException(404, "Unknown station")
-    store.update(lambda d: d["stations"].setdefault(letter, {}).__setitem__("loaded_at", time.time()))
+    db.set_station(letter, db.stations()[letter]["ingredient"], time.time())
     await push_state()
     return {"ok": True}
 
 
-@app.post("/api/drinks", dependencies=ADMIN, tags=["recipes"], summary="Add a recipe")
-async def add_drink(body: Drink):
-    drink = {"id": Store.new_id(), **body.model_dump()}
-    store.update(lambda d: d["drinks"].append(drink))
+# ---- recipes (one table: the library and the menu are flags on each recipe) ------------
+def _recipe_view(r: dict, smap: dict[str, str]) -> dict:
+    return {**r, "missing": drink_missing(r, smap), "total_ml": sum(i["ml"] for i in r["ingredients"]),
+            "edited": db.recipe_edited(r)}
+
+
+def _get_recipe(rid: str) -> dict:
+    try:
+        return db.recipe(rid)
+    except NotFound:
+        raise HTTPException(404, "No such recipe") from None
+
+
+def _check_name(name: str, rid: str | None = None) -> None:
+    other = db.find_by_name(name)
+    if other and other["id"] != rid:
+        raise HTTPException(409, f"There's already a recipe called {other['name']}")
+
+
+@app.get("/api/recipes", tags=["library"], summary="Every recipe in the library")
+async def list_recipes(q: str = "", menu: bool | None = None):
+    """Recipes kept in the library, with what the current stations are missing for each.
+    `q` searches names and ingredients; `menu=true` lists only what's on the menu."""
+    smap = station_map()
+    rows = db.menu() if menu else db.library()
+    if menu is False:
+        rows = [r for r in rows if not r["on_menu"]]
+    n = norm(q)
+    if n:
+        rows = [r for r in rows if n in norm(r["name"]) or any(n in norm(i["ingredient"]) for i in r["ingredients"])]
+    return [_recipe_view(r, smap) for r in rows]
+
+
+@app.get("/api/recipes/{rid}", tags=["library"], summary="One recipe")
+async def get_recipe(rid: str):
+    return _recipe_view(_get_recipe(rid), station_map())
+
+
+@app.post("/api/recipes", dependencies=ADMIN, tags=["library"], summary="Create a recipe", status_code=201)
+async def create_recipe_api(body: RecipeIn):
+    """Creates a recipe. `on_menu` puts it on the menu now; `in_library` keeps it in the
+    library (a menu-only recipe is deleted when it comes off the menu)."""
+    _check_name(body.name)
+    if not (body.on_menu or body.in_library):
+        raise HTTPException(400, "Put it on the menu, keep it in the library, or both")
+    rid = db.create_recipe(body.model_dump(), on_menu=body.on_menu, in_library=body.in_library)
     await push_state()
-    return drink
+    return db.recipe(rid)
 
 
-@app.put("/api/drinks/{drink_id}", dependencies=ADMIN, tags=["recipes"], summary="Replace a recipe")
-async def edit_drink(drink_id: str, body: Drink):
-    def fn(d):
-        for i, dr in enumerate(d["drinks"]):
-            if dr["id"] == drink_id:
-                d["drinks"][i] = {"id": drink_id, **body.model_dump()}
-                return
-        raise HTTPException(404, "Drink not found")
-    store.update(fn)
+@app.put("/api/recipes/{rid}", dependencies=ADMIN, tags=["library"], summary="Edit a recipe")
+async def update_recipe_api(rid: str, body: RecipeIn):
+    """Changes the recipe everywhere: on the menu, in the library and in themes.
+    `on_menu` is ignored here (use the menu endpoints); `in_library` is applied."""
+    old = _get_recipe(rid)
+    _check_name(body.name, rid)
+    keep = body.in_library or old["builtin"] or not old["on_menu"]
+    db.update_recipe(rid, body.model_dump(), in_library=keep)
     await push_state()
-    return {"ok": True}
+    return db.recipe(rid)
 
 
-@app.delete("/api/drinks/{drink_id}", dependencies=ADMIN, tags=["recipes"], summary="Delete a recipe")
-async def delete_drink(drink_id: str):
-    store.update(lambda d: d.__setitem__("drinks", [x for x in d["drinks"] if x["id"] != drink_id]))
+@app.delete("/api/recipes/{rid}", dependencies=ADMIN, tags=["library"], summary="Delete a recipe everywhere")
+async def delete_recipe_api(rid: str):
+    """Deletes the recipe from the library, the menu and every theme. Built-in recipes can be
+    brought back with POST /api/recipes/restore."""
+    r = _get_recipe(rid)
+    db.delete_recipe(rid)
     await push_state()
-    return {"ok": True}
+    return {"deleted": r["name"]}
 
 
-# ---- drink library + themes --------------------------------------------------------
-class LibraryAdd(BaseModel):
-    ids: list[str] = Field(min_length=1, max_length=80, description="Library drink ids to add to the menu")
+@app.post("/api/recipes/{rid}/reset", dependencies=ADMIN, tags=["library"], summary="Undo edits to a built-in recipe")
+async def reset_recipe_api(rid: str):
+    if not _get_recipe(rid)["builtin"]:
+        raise HTTPException(400, "Only built-in recipes can be reset")
+    db.reset_recipe(rid)
+    await push_state()
+    return db.recipe(rid)
 
 
-class PlanRequest(BaseModel):
-    theme: str | None = Field(None, description="Theme id from GET /api/library")
-    drink_ids: list[str] | None = Field(None, max_length=80, description="Library drink ids; overrides the theme's list")
-    tidy: bool = Field(True, description="On apply: remove library drinks from the menu that the new stations can't make")
-    replace_menu: bool = Field(False, description="On apply: clear the whole menu first (see POST /api/menu/clear), then add the theme's drinks")
+@app.post("/api/recipes/restore", dependencies=ADMIN, tags=["library"], summary="Bring back deleted built-in recipes and themes")
+async def restore_builtins():
+    out = db.seed_builtins(restore=True)
+    await push_state()
+    return out
 
 
-def _clear_menu(d: dict) -> tuple[int, int]:
-    """Empty the menu. Built-in library drinks just go (they can be re-added); your own recipes
-    move to d['saved'] so nothing you wrote is lost. Returns (removed, saved)."""
-    lib_names = {_norm(x["name"]) for x in lib.DRINKS}
-    saved = d.setdefault("saved", [])
-    have = {_norm(x["name"]) for x in saved}
-    n_saved = 0
-    for x in d["drinks"]:
-        if x.get("source") or _norm(x["name"]) in lib_names:
-            continue
-        if _norm(x["name"]) not in have:
-            saved.append(x)
-            have.add(_norm(x["name"]))
-            n_saved += 1
-    removed = len(d["drinks"])
-    d["drinks"] = []
-    d["theme"] = None
-    return removed, n_saved
+# ---- the menu ------------------------------------------------------------------------------
+class MenuIds(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200, description="Recipe ids")
 
 
-def _on_menu(drinks: list[dict]) -> set[str]:
-    return {x.get("source") or "" for x in drinks} | {_norm(x["name"]) for x in drinks}
-
-
-def _library_view(data: dict) -> list[dict]:
-    smap = {_norm(st.get("ingredient", "")) for st in data["stations"].values() if st.get("ingredient")}
-    menu = _on_menu(data["drinks"])
-    return [{**x, "missing": [i["ingredient"] for i in x["ingredients"] if _norm(i["ingredient"]) not in smap],
-             "total_ml": sum(i["ml"] for i in x["ingredients"]),
-             "on_menu": x["id"] in menu or _norm(x["name"]) in menu} for x in lib.DRINKS]
-
-
-def _make_plan(body: PlanRequest, data: dict) -> tuple[dict, list[dict], dict | None]:
-    theme = lib.THEME_BY_ID.get(body.theme or "")
-    if body.theme and not theme:
-        raise HTTPException(404, "Unknown theme")
-    ids = body.drink_ids if body.drink_ids is not None else (theme["drinks"] if theme else [])
-    drinks = [lib.BY_ID[i] for i in ids if i in lib.BY_ID]
-    if not drinks:
-        raise HTTPException(400, "Pick a theme or at least one drink")
-    weights = lib.theme_weights(len(drinks)) if theme and body.drink_ids is None else [1.0] * len(drinks)
-    current = {s: data["stations"].get(s, {}).get("ingredient", "") for s in p.STATIONS}
-    return lib.plan(drinks, weights, current, list(p.STATIONS)), drinks, theme
-
-
-@app.get("/api/library", tags=["library"], summary="Built-in drinks and party themes")
-async def library():
-    """Every built-in recipe (with what's missing from the current stations and
-    whether it's already on the menu) plus the party themes."""
-    data = store.read()
-    smap = {_norm(st.get("ingredient", "")) for st in data["stations"].values() if st.get("ingredient")}
-    menu = {_norm(x["name"]) for x in data["drinks"]}
-    saved = [{"id": "saved:" + x["id"], "name": x["name"], "color": x.get("color", "#ff4f8b"),
-              "description": x.get("description", ""), "ingredients": x["ingredients"], "extra": x.get("extra", ""), "hand": x.get("hand", []),
-              "zero_proof": False, "saved": True, "on_menu": _norm(x["name"]) in menu,
-              "missing": [i["ingredient"] for i in x["ingredients"] if _norm(i["ingredient"]) not in smap],
-              "total_ml": sum(i["ml"] for i in x["ingredients"])} for x in data.get("saved", [])]
-    return {"themes": lib.THEMES, "drinks": _library_view(data), "saved": saved}
-
-
-@app.post("/api/library/add", dependencies=ADMIN, tags=["library"], summary="Add library drinks to the menu")
-async def library_add(body: LibraryAdd):
-    added = []
-
-    def fn(d):
-        menu = _on_menu(d["drinks"])
-        for i in body.ids:
-            if i.startswith("saved:"):   # one of your own recipes, back from the shelf
-                x = next((r for r in d.get("saved", []) if r["id"] == i[6:]), None)
-                if x and _norm(x["name"]) not in menu:
-                    d["drinks"].append(x)
-                    d["saved"] = [r for r in d["saved"] if r["id"] != x["id"]]
-                    added.append(x["name"])
-                continue
-            x = lib.BY_ID.get(i)
-            if x and i not in menu and _norm(x["name"]) not in menu:
-                d["drinks"].append({"id": Store.new_id(), "name": x["name"], "color": x["color"],
-                                    "description": x["description"], "ingredients": x["ingredients"],
-                                    "extra": x["extra"], "hand": x["hand"], "source": x["id"]})
-                added.append(x["name"])
-    store.update(fn)
+@app.post("/api/menu", dependencies=ADMIN, tags=["recipes"], summary="Put library recipes on the menu")
+async def menu_add(body: MenuIds):
+    added = db.add_to_menu(body.ids)
     await push_state()
     return {"added": added}
 
 
+@app.delete("/api/menu/{rid}", dependencies=ADMIN, tags=["recipes"], summary="Take a recipe off the menu")
+async def menu_remove(rid: str):
+    """The recipe stays in the library. A menu-only recipe (not kept in the library) is deleted."""
+    removed = db.remove_from_menu([rid])
+    if not removed:
+        raise HTTPException(404, "That recipe isn't on the menu")
+    await push_state()
+    return {"removed": removed[0]}
+
+
 @app.post("/api/menu/clear", dependencies=ADMIN, tags=["recipes"], summary="Clear the whole menu")
 async def clear_menu():
-    """Takes every drink off the menu. Built-in drinks can be re-added from the library;
-    your own recipes are kept under `saved` in GET /api/library and can be added back."""
-    out = {}
-
-    def fn(d):
-        out["removed"], out["saved"] = _clear_menu(d)
-    store.update(fn)
+    """Takes every drink off the menu and ends the theme. Recipes stay in the library."""
+    n = db.clear_menu()
     await push_state()
-    return out
+    return {"removed": n}
+
+
+# ---- themes ----------------------------------------------------------------------------------
+def _theme_view(t: dict, smap: dict[str, str], names: dict[str, str]) -> dict:
+    return {**t, "drink_names": [names[i] for i in t["drinks"] if i in names]}
+
+
+@app.get("/api/themes", tags=["library"], summary="Party themes")
+async def list_themes_api():
+    names = {r["id"]: r["name"] for r in db.q("SELECT id, name FROM recipes")}
+    smap = station_map()
+    return [_theme_view(t, smap, names) for t in db.themes()]
+
+
+@app.post("/api/themes", dependencies=ADMIN, tags=["library"], summary="Create a theme", status_code=201)
+async def create_theme_api(body: ThemeIn):
+    tid = db.save_theme(body.model_dump(), create=True)
+    await push_state()
+    return db.theme(tid)
+
+
+@app.put("/api/themes/{tid}", dependencies=ADMIN, tags=["library"], summary="Edit a theme")
+async def update_theme_api(tid: str, body: ThemeIn):
+    try:
+        db.save_theme(body.model_dump(), tid=tid)
+    except NotFound:
+        raise HTTPException(404, "No such theme") from None
+    await push_state()
+    return db.theme(tid)
+
+
+@app.delete("/api/themes/{tid}", dependencies=ADMIN, tags=["library"], summary="Delete a theme")
+async def delete_theme_api(tid: str):
+    """Deletes the theme only; its recipes stay in the library."""
+    try:
+        db.delete_theme(tid)
+    except NotFound:
+        raise HTTPException(404, "No such theme") from None
+    await push_state()
+    return {"ok": True}
+
+
+# ---- library overview + station planner -----------------------------------------------------------
+class PlanRequest(BaseModel):
+    theme: str | None = Field(None, description="Theme id from GET /api/themes")
+    drink_ids: list[str] | None = Field(None, max_length=120, description="Recipe ids; overrides the theme's list")
+    tidy: bool = Field(True, description="On apply: take drinks the new stations can't make off the menu")
+    replace_menu: bool = Field(False, description="On apply: clear the whole menu first, then add the theme's drinks")
+
+
+def _make_plan(body: PlanRequest) -> tuple[dict, list[dict], dict | None]:
+    theme = None
+    if body.theme:
+        try:
+            theme = db.theme(body.theme)
+        except NotFound:
+            raise HTTPException(404, "Unknown theme") from None
+    ids = body.drink_ids if body.drink_ids is not None else (theme["drinks"] if theme else [])
+    drinks = []
+    for i in ids:
+        try:
+            drinks.append(db.recipe(i))
+        except NotFound:
+            pass
+    if not drinks:
+        raise HTTPException(400, "Pick a theme or at least one drink")
+    weights = lib.theme_weights(len(drinks)) if theme and body.drink_ids is None else [1.0] * len(drinks)
+    current = {s: st["ingredient"] for s, st in db.stations().items()}
+    return lib.plan(drinks, weights, current, list(p.STATIONS)), drinks, theme
+
+
+@app.get("/api/library", tags=["library"], summary="Everything for the library screens: recipes and themes")
+async def library():
+    smap = station_map()
+    return {"drinks": [_recipe_view(r, smap) for r in db.library()], "themes": await list_themes_api()}
 
 
 @app.post("/api/plan", dependencies=ADMIN, tags=["library"], summary="Preview the best six stations for a theme")
 async def plan_preview(body: PlanRequest):
     """Chooses up to six ingredients that make the most drinks in the theme,
     keeping what's already loaded where it can. Changes nothing."""
-    result, _, theme = _make_plan(body, store.read())
+    result, _, theme = _make_plan(body)
     return {**result, "theme": theme["id"] if theme else None}
 
 
 @app.post("/api/plan/apply", dependencies=ADMIN, tags=["library"], summary="Load a theme: set stations and the menu")
 async def plan_apply(body: PlanRequest):
-    """Sets the station names to the plan, adds the drinks it can make to the
-    menu, and (with tidy) removes library drinks the new stations can't make.
-    You still have to empty, clean and refill the stations marked new by hand."""
-    result, drinks, theme = _make_plan(body, store.read())
+    """Sets the station names to the plan, puts the drinks it can make on the menu, and
+    (with tidy) takes off drinks the new stations can't make. Someone still has to empty,
+    clean and refill the stations marked new at the machine."""
+    result, drinks, theme = _make_plan(body)
     covered = {x["id"] for x in result["drinks"] if not x["missing"]}
-    added, removed = [], []
-
-    def fn(d):
+    removed: list[str] = []
+    with db.tx():
         now = time.time()
         for s, st in result["stations"].items():
             if st["status"] == "new":
-                d["stations"][s] = {"ingredient": st["ingredient"], "loaded_at": now}
-        have = {_norm(v.get("ingredient", "")) for v in d["stations"].values() if v.get("ingredient")}
+                db.set_station(s, st["ingredient"], now)
         if body.replace_menu:
-            n, _ = _clear_menu(d)
-            removed.extend(["(whole menu)"] if n else [])
+            if db.clear_menu():
+                removed.append("(whole menu)")
         elif body.tidy:
-            keep = []
-            for x in d["drinks"]:
-                if x.get("source") and any(_norm(i["ingredient"]) not in have for i in x["ingredients"]):
-                    removed.append(x["name"])
-                else:
-                    keep.append(x)
-            d["drinks"] = keep
-        menu = _on_menu(d["drinks"])
-        for x in drinks:
-            if x["id"] in covered and x["id"] not in menu and _norm(x["name"]) not in menu:
-                d["drinks"].append({"id": Store.new_id(), "name": x["name"], "color": x["color"],
-                                    "description": x["description"], "ingredients": x["ingredients"],
-                                    "extra": x["extra"], "hand": x["hand"], "source": x["id"]})
-                added.append(x["name"])
-        d["theme"] = theme["id"] if theme else None
-    store.update(fn)
+            smap = station_map()
+            removed += db.remove_from_menu([r["id"] for r in db.menu() if r["in_library"] and drink_missing(r, smap)])
+        added = db.add_to_menu([x["id"] for x in drinks if x["id"] in covered])
+        db.set("theme", theme["id"] if theme else None)
     await push_state()
     return {**result, "added": added, "removed": removed}
+
+
+# ---- bar-wide settings and backup ----------------------------------------------------------------
+class BarSettings(BaseModel):
+    unit: str = Field("oz", pattern="^(ml|oz)$", description="Default units for screens that haven't picked their own")
+
+
+@app.put("/api/settings", dependencies=ADMIN, tags=["admin"], summary="Change bar-wide settings")
+async def put_settings(body: BarSettings):
+    db.set("unit", body.unit)
+    await push_state()
+    return body
+
+
+@app.get("/api/backup", dependencies=SESSION, tags=["admin"], summary="Download a backup of the database")
+async def backup():
+    """A consistent copy of the SQLite database (recipes, themes, stations, settings, API key hashes)."""
+    tmp = Path(tempfile.mkdtemp()) / f"pour-decisions-{time.strftime('%Y%m%d-%H%M')}.db"
+    db.backup_to(tmp)
+    return FileResponse(tmp, filename=tmp.name, media_type="application/vnd.sqlite3",
+                        background=BackgroundTask(shutil.rmtree, tmp.parent, ignore_errors=True))
 
 
 # ---- admin: maintenance (manual control, works even mid-drink) -------------------------
@@ -632,7 +720,7 @@ async def maint_pump(body: Flush):
         await machine.flush(body.station.upper(), body.ml,
                             {"name": f"Pump {body.station.upper()} · {body.ml:g} ml", "who": "maintenance"})
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from None
     return machine.state()
 
 
@@ -644,7 +732,7 @@ async def maint_pour(body: CustomPour):
     try:
         await machine.pour(portions, {"name": "Several pumps", "who": "maintenance"})
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from None
     return machine.state()
 
 
@@ -680,7 +768,7 @@ async def machine_scan():
     try:
         return {"machines": await machine.scan()}
     except Exception as e:
-        raise HTTPException(503, f"Bluetooth search failed: {e}")
+        raise HTTPException(503, f"Bluetooth search failed: {e}") from None
 
 
 @app.post("/api/machine/use", dependencies=ADMIN, tags=["maintenance"], summary="Connect to a specific machine and remember it")
@@ -761,7 +849,7 @@ async def _call(coro):
 
 
 def _find_drink(drink: str) -> dict:
-    ds = store.read()["drinks"]
+    ds = db.menu()
     q = _norm(drink)
     hit = (next((d for d in ds if d["id"] == drink), None) or next((d for d in ds if _norm(d["name"]) == q), None)
            or next((d for d in ds if q and q in _norm(d["name"])), None))
@@ -838,51 +926,65 @@ async def set_station(station: str, ingredient: str) -> dict:
 
 @mcp_server.tool(annotations=RO)
 def search_drink_library(query: str = "", theme: str = "", ready_only: bool = False, limit: int = 20) -> list[dict]:
-    """Search the ~70 built-in recipes by name or ingredient. theme filters to a theme id (see list_themes).
-    ready_only keeps drinks the current stations can make."""
-    data = store.read()
-    view = _library_view(data)
+    """Search every recipe in the library (built-in and the bar's own) by name or ingredient.
+    theme filters to a theme id (see list_themes). ready_only keeps drinks the current stations can make."""
+    smap = station_map()
+    view = db.library()
     if theme:
-        t = lib.THEME_BY_ID.get(theme)
-        if not t:
-            raise ToolError("Unknown theme. Use list_themes.")
-        view = [x for x in view if x["id"] in t["drinks"]]
+        try:
+            ids = db.theme(theme)["drinks"]
+        except NotFound:
+            raise ToolError("Unknown theme. Use list_themes.") from None
+        view = [x for x in view if x["id"] in ids]
     q = _norm(query)
     if q:
         view = [x for x in view if q in _norm(x["name"]) or any(q in _norm(i["ingredient"]) for i in x["ingredients"])]
-    if ready_only:
-        view = [x for x in view if not x["missing"]]
-    return [{"id": x["id"], "name": x["name"], "ingredients": x["ingredients"], "by_hand": x["hand"], "serve": x["serve"],
-             "zero_proof": x["zero_proof"], "missing": x["missing"], "on_menu": x["on_menu"]} for x in view[:max(1, limit)]]
+    out = []
+    for x in view:
+        missing = drink_missing(x, smap)
+        if ready_only and missing:
+            continue
+        out.append({"id": x["id"], "name": x["name"], "ingredients": x["ingredients"], "by_hand": x["hand"],
+                    "serve": x["serve"], "zero_proof": x["zero_proof"], "builtin": x["builtin"],
+                    "missing": missing, "on_menu": x["on_menu"]})
+    return out[:max(1, limit)]
 
 
 @mcp_server.tool(annotations=ACT)
 async def add_drinks_to_menu(library_ids: list[str]) -> dict:
-    """Add built-in library drinks to the menu by id (from search_drink_library)."""
-    return await _call(library_add(LibraryAdd(ids=library_ids)))
+    """Put library recipes on the menu by id (from search_drink_library)."""
+    return await _call(menu_add(MenuIds(ids=library_ids)))
 
 
 @mcp_server.tool(annotations=ACT)
 async def create_recipe(name: str, ingredients: list[Ingredient], by_hand: list[HandItem] | None = None,
-                        description: str = "", color: str = "#ff4f8b") -> dict:
-    """Add a new recipe to the menu. ingredients: what the machine pours, list of {ingredient, ml} for a regular
-    size, max 6. by_hand: ice, soda toppers, bitters, garnishes as {item, note, when: before|after}.
-    Include Ice when the drink is served over ice (when=before) or shaken/stirred with ice (when=after)."""
-    d = await _call(add_drink(Drink(name=name, ingredients=ingredients, hand=by_hand or [], description=description, color=color)))
-    return {"id": d["id"], "name": d["name"]}
+                        description: str = "", color: str = "#ff4f8b", serve: str = "none",
+                        on_menu: bool = True, keep_in_library: bool = True) -> dict:
+    """Create a recipe. ingredients: what the machine pours, list of {ingredient, ml} for a regular size, max 6.
+    by_hand: ice, soda toppers, bitters, garnishes as {item, note, when: before|after}. Everything is mixed in the
+    stirrer cup, so ice goes in the serving glass (when=before). serve: rocks, tall, shaken, stirred or none.
+    keep_in_library=false makes a menu-only recipe that is deleted when it leaves the menu."""
+    d = await _call(create_recipe_api(RecipeIn(name=name, ingredients=ingredients, hand=by_hand or [], description=description,
+                                               color=color, serve=serve, on_menu=on_menu, in_library=keep_in_library)))
+    return {"id": d["id"], "name": d["name"], "on_menu": d["on_menu"], "in_library": d["in_library"]}
+
+
+@mcp_server.tool(annotations=ACT)
+async def remove_from_menu(drink: str) -> dict:
+    """Take a drink off the menu by name or id. It stays in the library unless it was menu-only."""
+    d = _find_drink(drink)
+    return await _call(menu_remove(d["id"]))
 
 
 @mcp_server.tool(annotations=DESTRUCT)
-async def delete_recipe(drink: str) -> dict:
-    """Remove a drink from the menu by name or id."""
-    d = _find_drink(drink)
-    await _call(delete_drink(d["id"]))
-    return {"deleted": d["name"]}
+async def delete_recipe(recipe_id: str) -> dict:
+    """Delete a recipe everywhere (library, menu and themes) by id. Built-ins can be restored later."""
+    return await _call(delete_recipe_api(recipe_id))
 
 
 @mcp_server.tool(name="clear_menu", annotations=DESTRUCT)
 async def clear_menu_tool() -> dict:
-    """Take every drink off the menu. Your own recipes are kept and can be re-added from the library (ids start with saved:)."""
+    """Take every drink off the menu. Recipes stay in the library and can be put back."""
     return await _call(clear_menu())
 
 
@@ -891,14 +993,25 @@ async def unload_all_tool(clear_menu: bool = True) -> dict:
     """Unload everything: mark all six stations empty, end the theme and (by default) clear the menu.
     A person must then drain each station that had something in it (run_pump with up to 750 ml into a jug)."""
     r = await _call(unload_all(Unload(clear_menu=clear_menu)))
-    return {**r, "to_do_at_the_machine": [f"Station {s}: drain the {ing} into a jug, then clean it" for s, ing in r["was"].items()]}
+    todo = [f"Station {s}: drain the {ing} into a jug, then clean it" for s, ing in r["was"].items()]
+    return {**r, "to_do_at_the_machine": todo}
 
 
 @mcp_server.tool(annotations=RO)
 def list_themes() -> list[dict]:
     """Party themes. Each picks six ingredients that make most of its drinks."""
+    names = {r["id"]: r["name"] for r in db.q("SELECT id, name FROM recipes")}
     return [{"id": t["id"], "name": t["name"], "tagline": t["tagline"],
-             "drinks": [lib.BY_ID[i]["name"] for i in t["drinks"]]} for t in lib.THEMES]
+             "drinks": [names[i] for i in t["drinks"] if i in names]} for t in db.themes()]
+
+
+@mcp_server.tool(annotations=ACT)
+async def save_theme(name: str, recipe_ids: list[str], tagline: str = "", color: str = "#ff4f8b",
+                     theme_id: str = "") -> dict:
+    """Create a theme, or replace one when theme_id is given. recipe_ids: library recipe ids, most important first."""
+    body = ThemeIn(name=name, tagline=tagline, color=color, drinks=recipe_ids)
+    t = await _call(update_theme_api(theme_id, body) if theme_id else create_theme_api(body))
+    return {"id": t["id"], "name": t["name"], "drinks": len(t["drinks"])}
 
 
 @mcp_server.tool(annotations=RO)

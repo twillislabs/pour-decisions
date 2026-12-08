@@ -221,7 +221,6 @@ def plan(drinks: list[dict], weights: list[float], current: dict[str, str], slot
     for dr in drinks:
         for i in dr["ingredients"]:
             names.setdefault(_norm(i["ingredient"]), i["ingredient"])
-    ings = list(names)
     loaded = {_norm(v): k for k, v in current.items() if v}
     n_slots = len(slots)
 

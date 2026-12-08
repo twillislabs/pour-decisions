@@ -1,7 +1,7 @@
 """Admin PIN + signed session cookie. No extra dependencies.
 
 The PIN comes from BARSYS_ADMIN_PIN, or is set once from the UI on first run (stored as a
-scrypt hash in data/admin.json). Sessions are HMAC-signed cookies; changing the PIN bumps a
+scrypt hash in the database's settings table). Sessions are HMAC-signed cookies; changing the PIN bumps a
 generation counter so old sessions stop working.
 
 API keys (for scripts and AI agents) are random bearer tokens; only their SHA-256 is stored.
@@ -11,12 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
-import os
 import secrets
-import threading
 import time
-from pathlib import Path
+
+from .db import Database
 
 COOKIE = "barsys_admin"
 SESSION_DAYS = 30
@@ -25,28 +23,19 @@ FAIL_WINDOW = 300  # seconds
 
 
 class Auth:
-    def __init__(self, data_dir: Path, env_pin: str = ""):
-        self.path = data_dir / "admin.json"
+    def __init__(self, db: Database, env_pin: str = ""):
+        self.db = db
         self.env_pin = env_pin.strip()
-        self._lock = threading.Lock()
         self._fails: dict[str, list[float]] = {}
-        data_dir.mkdir(parents=True, exist_ok=True)
-        self.data = json.loads(self.path.read_text()) if self.path.exists() else {}
-        if "secret" not in self.data:
-            self.data["secret"] = secrets.token_hex(32)
-            self.data.setdefault("gen", 1)
-            self._save()
-
-    def _save(self) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data))
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.path)
+        if not db.get("auth.secret"):
+            db.set("auth.secret", secrets.token_hex(32))
+        self._secret = bytes.fromhex(db.get("auth.secret"))
+        self._gen = int(db.get("auth.gen", 1))
 
     # ---- PIN -----------------------------------------------------------------
     @property
     def configured(self) -> bool:
-        return bool(self.env_pin or self.data.get("pin_hash"))
+        return bool(self.env_pin or self.db.get("auth.pin_hash"))
 
     @property
     def pin_from_env(self) -> bool:
@@ -58,15 +47,15 @@ class Auth:
 
     def set_pin(self, pin: str) -> None:
         salt = secrets.token_bytes(16)
-        with self._lock:
-            self.data["pin_hash"] = salt.hex() + ":" + self._hash(pin, salt).hex()
-            self.data["gen"] = int(self.data.get("gen", 1)) + 1
-            self._save()
+        with self.db.tx():
+            self._gen += 1
+            self.db.set("auth.pin_hash", salt.hex() + ":" + self._hash(pin, salt).hex())
+            self.db.set("auth.gen", self._gen)
 
     def check_pin(self, pin: str) -> bool:
         if self.env_pin:
             return hmac.compare_digest(pin.encode(), self.env_pin.encode())
-        stored = self.data.get("pin_hash")
+        stored = self.db.get("auth.pin_hash")
         if not stored:
             return False
         salt_hex, h_hex = stored.split(":")
@@ -97,9 +86,7 @@ class Auth:
         token = "bk_" + secrets.token_urlsafe(32)
         rec = {"id": secrets.token_hex(4), "name": name, "hash": self._key_hash(token),
                "hint": f"{token[:6]}…{token[-4:]}", "created": time.time(), "last_used": None}
-        with self._lock:
-            self.data.setdefault("api_keys", []).append(rec)
-            self._save()
+        self.db.add_api_key(rec)
         return self._public(rec), token
 
     @staticmethod
@@ -107,38 +94,29 @@ class Auth:
         return {k: v for k, v in rec.items() if k != "hash"}
 
     def list_keys(self) -> list[dict]:
-        return [self._public(r) for r in self.data.get("api_keys", [])]
+        return [self._public(r) for r in self.db.api_keys()]
 
     def revoke_key(self, key_id: str) -> bool:
-        with self._lock:
-            keys = self.data.get("api_keys", [])
-            left = [r for r in keys if r["id"] != key_id]
-            if len(left) == len(keys):
-                return False
-            self.data["api_keys"] = left
-            self._save()
-        return True
+        return self.db.delete_api_key(key_id)
 
     def check_key(self, token: str | None) -> dict | None:
         if not token or not token.startswith("bk_"):
             return None
         h = self._key_hash(token)
-        for r in self.data.get("api_keys", []):
+        for r in self.db.api_keys():
             if hmac.compare_digest(r["hash"], h):
                 now = time.time()
-                if not r.get("last_used") or now - r["last_used"] > 600:   # don't rewrite the file on every call
-                    with self._lock:
-                        r["last_used"] = now
-                        self._save()
+                if not r.get("last_used") or now - r["last_used"] > 600:   # don't write on every call
+                    self.db.touch_api_key(r["id"], now)
                 return r
         return None
 
     # ---- sessions ------------------------------------------------------------
     def _sign(self, msg: str) -> str:
-        return hmac.new(bytes.fromhex(self.data["secret"]), msg.encode(), hashlib.sha256).hexdigest()
+        return hmac.new(self._secret, msg.encode(), hashlib.sha256).hexdigest()
 
     def make_token(self) -> str:
-        msg = f"{int(time.time()) + SESSION_DAYS * 86400}.{self.data.get('gen', 1)}"
+        msg = f"{int(time.time()) + SESSION_DAYS * 86400}.{self._gen}"
         return f"{msg}.{self._sign(msg)}"
 
     def valid(self, token: str | None) -> bool:
@@ -148,6 +126,6 @@ class Auth:
         if not hmac.compare_digest(sig, self._sign(f"{exp}.{gen}")):
             return False
         try:
-            return int(exp) > time.time() and int(gen) == int(self.data.get("gen", 1))
+            return int(exp) > time.time() and int(gen) == self._gen
         except ValueError:
             return False

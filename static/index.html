@@ -38,6 +38,7 @@
   <button type="button" data-view="drinks" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14l-6 8v6h3v2H8v-2h3v-6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Drinks</span></button>
   <button type="button" data-view="mix"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21h16M6 21V9h12v12M9 9V3h6v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Mix your own</span></button>
   <button type="button" data-view="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17.5v.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>How to</span></button>
+  <button type="button" data-view="library" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Library</span></button>
   <button type="button" data-view="bottles" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="12" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 5h14M10 3h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 14h10" stroke="currentColor" stroke-width="2"/></svg><span>Stations</span></button>
   <button type="button" data-view="maint" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Maintenance</span></button>
   <button type="button" data-view="log" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h14M5 15h9M5 20h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Log</span></button>
@@ -238,11 +239,13 @@
         <div class="help-icon"><svg viewBox="0 0 60 60" aria-hidden="true"><rect x="12" y="8" width="36" height="44" rx="5" fill="#fff" stroke="#2a1240" stroke-width="3"/><path d="M19 20h22M19 29h22M19 38h14" stroke="#2a1240" stroke-width="3" stroke-linecap="round"/></svg></div>
         <div><h3>Add or change a recipe <span class="badge">Admin</span></h3>
         <ol>
-          <li>On <b>Drinks</b>, tap <b>New drink</b> at the end of the list, or open a drink and tap <b>Edit recipe</b>.</li>
+          <li>On <b>Drinks</b>, tap <b>New drink</b> at the end of the list. Choose <b>Pick from the library</b> to add a ready-made recipe, or <b>Create from scratch</b>. To change one, open it and tap <b>Edit recipe</b>.</li>
           <li>Give it a name, a short description and a card colour.</li>
           <li>Add up to six ingredients. Start typing and pick from the list so names match your stations. Set each amount with the − and + buttons (hold to go faster).</li>
+          <li>Choose where it lives: on the menu now, in the drink library, or both. A recipe that's only on the menu is deleted when it comes off.</li>
           <li>Tap <b>Save</b>. Everyone's screen updates straight away.</li>
         </ol>
+        <p class="tip">The <b>Library</b> page lists every recipe, built-in and your own. Edit any of them there, put them on or off the menu, or delete them. Edited a built-in and want the original back? Open it and tap <b>Undo my changes</b>. Deleted one? <b>Bring back the built-ins</b> at the bottom of the page.</p>
         <p class="tip">Amounts are for a Regular drink. Small pours 75% and Large 150% of each. The machine pours whole millilitres, in the order of the stations, so a recipe can't ask for "add the soda last".</p></div>
       </article>
 
@@ -251,11 +254,12 @@
         <div><h3>Party themes and the drink library <span class="badge">Admin</span></h3>
         <ol>
           <li>Open <b>Stations</b> and pick a theme under <b>Plan a party</b>, or tap <b>Plan a party theme</b> on the Drinks page.</li>
+          <li>Themes are yours to change: on the <b>Library</b> page, under <b>Themes</b>, edit a theme's name, colour and drinks, or make a new one. The editor shows how many of its drinks six stations can cover as you go.</li>
           <li>The bar picks the six ingredients that make the most drinks in that theme. Ingredients already loaded stay in their station, so you swap as few as possible.</li>
           <li>Tap drinks to leave them out or bring them back. The plan updates each time.</li>
           <li>Tap <b>Load this menu</b>. The stations are renamed and the drinks go on the menu. Then do the swaps it lists at the machine: <button type="button" class="linkish" data-help="h-empty">empty</button>, <button type="button" class="linkish" data-help="h-clean">clean</button> and fill.</li>
         </ol>
-        <p class="tip">Want only the theme on screen? Leave <b>Replace the menu</b> ticked when loading, or tap <b>Clear the menu</b> on the Drinks page any time. Your own recipes aren't lost: they wait under <b>Your recipes</b> in the drink library. The <b>Drink library</b> has about 70 recipes. "Ready now" shows the ones your stations can already make. Steps like "top with soda" show on the drink and on the pour screen when it's done.</p></div>
+        <p class="tip">Want only the theme on screen? Leave <b>Replace the menu</b> ticked when loading, or tap <b>Clear the menu</b> on the Drinks page any time. Nothing is lost: every recipe stays in the library, ready to put back. The <b>Drink library</b> has about 70 recipes. "Ready now" shows the ones your stations can already make. Steps like "top with soda" show on the drink and on the pour screen when it's done.</p></div>
       </article>
 
       <article class="help" id="h-measures" style="--hc:var(--sun)">
@@ -360,7 +364,7 @@
     }
   }
 }</code></pre>
-        <p><b>Tools it offers:</b> get_bar_status, list_menu, pour_drink, pour_custom, cancel_pour, set_station, search_drink_library, add_drinks_to_menu, create_recipe, delete_recipe, clear_menu, unload_all, list_themes, plan_theme, apply_theme, run_pump.</p>
+        <p><b>Tools it offers:</b> get_bar_status, list_menu, pour_drink, pour_custom, cancel_pour, set_station, search_drink_library, add_drinks_to_menu, create_recipe, remove_from_menu, delete_recipe, clear_menu, unload_all, list_themes, save_theme, plan_theme, apply_theme, run_pump.</p>
         <p class="tip">A pour from an agent works like one from the screen: the machine waits until someone puts the mixer cup on the tray. Revoke a key in Maintenance at any time. The API reference page loads its look from the internet, so open it from a computer with internet access; the API itself works offline. If you reach the bar from outside your home over https, keys travel safely. Don't expose it over plain http to the internet.</p></div>
       </article>
 
@@ -379,6 +383,36 @@
   </section>
 
   <!-- BOTTLES (admin) -->
+  <section class="view" id="view-library">
+    <div class="band">
+      <div class="row-between"><h2>Library</h2>
+        <div class="seg two" id="libTabs" role="tablist">
+          <button type="button" role="tab" data-ltab="recipes" class="on" aria-selected="true">Recipes</button>
+          <button type="button" role="tab" data-ltab="themes" aria-selected="false">Themes</button>
+        </div></div>
+
+      <div id="lpRecipes">
+        <p class="sub">Every recipe the bar knows: the built-in ones and your own. Edit any of them; changes show up on the menu and in themes straight away.</p>
+        <div class="lib-tools">
+          <input id="lpSearch" class="grow" type="search" placeholder="Search by name or ingredient" autocomplete="off">
+          <button id="lpNew" class="btn go small" type="button">New recipe</button>
+        </div>
+        <div id="lpFilter" class="filter-chips" role="tablist"></div>
+        <div id="lpList" class="lib-list"></div>
+      </div>
+
+      <div id="lpThemes" class="hidden">
+        <div class="lib-tools">
+          <p class="sub grow">A theme is a list of drinks for a kind of night. Loading one picks the six station ingredients that make the most of them.</p>
+          <button id="ltNew" class="btn go small" type="button">New theme</button>
+        </div>
+        <div id="ltList" class="theme-admin"></div>
+      </div>
+
+      <p class="sub lib-foot">Deleted a built-in recipe or theme by mistake? <button type="button" class="linkish" id="lpRestore">Bring back the built-ins</button></p>
+    </div>
+  </section>
+
   <section class="view" id="view-bottles">
     <div class="band planner-band" id="planner">
       <h2>Plan a party</h2>
@@ -424,6 +458,14 @@
       <div id="chips" class="chips"></div>
       <form id="rawForm" class="row-end"><input id="rawCmd" class="mono grow" placeholder="227,1,10" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn quiet" type="submit">Send</button></form>
       <div id="maintLog" class="log short"></div>
+
+      <h3>This bar</h3>
+      <div class="settings">
+        <div class="unit-default"><span>Units on screens that haven't picked their own</span>
+          <div class="seg two tiny-seg" id="barUnit"><button type="button" data-barunit="oz">oz</button><button type="button" data-barunit="ml">ml</button></div></div>
+        <a id="btnBackup" class="btn quiet" href="/api/backup" download>Download a backup</a>
+      </div>
+      <p class="sub">The backup is the whole database: recipes, themes, stations and settings. Keep it somewhere safe; to restore, stop the server and put it back as <code>data/pour-decisions.db</code>.</p>
 
       <h3>This screen</h3>
       <div class="settings">
@@ -501,10 +543,48 @@
   <div class="sheet-body">
     <button class="x" type="button" data-close aria-label="Close">×</button>
     <h2>Drink library</h2>
-    <p class="sub">Tried-and-true recipes. Tap <b>Add</b> to put one on the menu. Fizzy toppers, bitters and garnishes are done by hand, so they don't use up a station.</p>
+    <p class="sub">Tried-and-true recipes and your own. Tap <b>Add</b> to put one on the menu. To edit recipes and themes, use the <b>Library</b> page. Fizzy toppers, bitters and garnishes are done by hand, so they don't use up a station.</p>
     <div id="libFilter" class="filter-chips" role="tablist"></div>
     <div id="libList" class="lib-list"></div>
   </div>
+</dialog>
+
+<!-- add a drink: from the library or from scratch -->
+<dialog id="addDlg" class="sheet narrow" aria-labelledby="addTitle">
+  <div class="sheet-body">
+    <button class="x" type="button" data-close aria-label="Close">×</button>
+    <h2 id="addTitle">Add a drink</h2>
+    <div class="add-choices">
+      <button type="button" class="add-choice" data-addpick="lib" style="--c:var(--sky)">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 9a3 3 0 0 1 3-3h29v32H11a3 3 0 0 0-3 3zM8 41V9" fill="#fff" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/><path d="M16 14h16M16 20h12" stroke="#2a1240" stroke-width="3" stroke-linecap="round"/></svg>
+        <b>Pick from the library</b><span>About 70 tried-and-true recipes, plus your own</span></button>
+      <button type="button" class="add-choice" data-addpick="new" style="--c:var(--sun)">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 8h28l-6 32H16z" fill="#fff" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/><path d="M24 17v12M18 23h12" stroke="#ff4f8b" stroke-width="3.5" stroke-linecap="round"/></svg>
+        <b>Create from scratch</b><span>Your own recipe, saved to the library if you like</span></button>
+    </div>
+  </div>
+</dialog>
+
+<!-- theme editor (admin) -->
+<dialog id="themeDlg" class="sheet">
+  <form id="themeForm" class="sheet-body" method="dialog">
+    <button class="x" type="button" data-close aria-label="Close">×</button>
+    <h2 id="tTitle">New theme</h2>
+    <label class="field" for="tName">Name<input id="tName" required maxlength="40" placeholder="Friday fiesta"></label>
+    <label class="field" for="tTag">Tagline<input id="tTag" maxlength="80" placeholder="Tequila, lime and friends"></label>
+    <div class="field"><span>Colour</span><div id="tColors" class="swatches"></div></div>
+    <div class="field"><span>Drinks <small class="muted">(most important first)</small></span>
+      <p id="tCover" class="t-cover" aria-live="polite"></p>
+      <ol id="tChosen" class="t-chosen"></ol>
+      <input id="tSearch" type="search" placeholder="Search the library to add drinks" autocomplete="off">
+      <div id="tResults" class="t-results"></div>
+    </div>
+    <div class="row-end">
+      <button id="tDelete" class="btn danger-quiet" type="button">Delete theme</button>
+      <span class="grow"></span>
+      <button class="btn go" type="submit">Save theme</button>
+    </div>
+  </form>
 </dialog>
 
 <!-- recipe editor (admin) -->
@@ -529,8 +609,15 @@
         <button type="button" data-hq="blank">+ Something else</button>
       </div></div>
     <label class="field" for="eExtra">Other notes (optional)<input id="eExtra" maxlength="200" placeholder="Serve in a coupe"></label>
-    <div class="row-end">
-      <button id="eDelete" class="btn danger-quiet" type="button">Delete drink</button>
+    <div class="field e-where">
+      <label class="switch" id="eMenuRow"><input type="checkbox" id="eMenu"><span>Put it on the menu now</span></label>
+      <label class="switch" id="eLibRow"><input type="checkbox" id="eLib"><span>Keep it in the drink library</span></label>
+      <p class="sub" id="eLibNote"></p>
+    </div>
+    <div class="row-end e-actions">
+      <button id="eRemove" class="btn quiet" type="button">Take off the menu</button>
+      <button id="eReset" class="btn quiet" type="button">Undo my changes</button>
+      <button id="eDelete" class="btn danger-quiet" type="button">Delete everywhere</button>
       <span class="grow"></span>
       <button class="btn go" type="submit">Save</button>
     </div>
