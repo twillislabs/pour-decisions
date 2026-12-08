@@ -1498,14 +1498,11 @@
     const on = !!(state.drinks.length || loaded || guests);
     const bits = [`${state.drinks.length} drink${state.drinks.length === 1 ? "" : "s"} on the menu`, `${loaded} of 6 stations filled`];
     if (guests) bits.push(`${guests} guest name${guests === 1 ? "" : "s"}`);
+    el.classList.toggle("hidden", !on);
+    if (!on) return;
     el.style.setProperty("--c", th?.color || "var(--sun)");
-    el.innerHTML = `<div class="pc-text"><span class="pc-kicker">${on ? "Party on" : "No party right now"}</span>
-        <h2>${on ? esc(th?.name || "Your own mix") : "Plan tonight's drinks"}</h2>
-        <p>${on ? bits.join(" · ") : "Pick a theme and the bar chooses six ingredients, tells you what goes in each station and builds the menu."}</p></div>
-      <div class="pc-actions">
-        <button type="button" class="btn ${on ? "quiet" : "go"}" data-party="plan">${on ? "Change the theme" : "Plan a party"}</button>
-        ${on ? `<button type="button" class="btn danger-quiet" data-party="end">End the party</button>` : ""}
-      </div>`;
+    el.innerHTML = `<span class="pc-dot"></span><p><b>Tonight: ${esc(th?.name || "your own mix")}</b> · ${bits.join(" · ")}</p>
+      <button type="button" class="btn danger-quiet small" data-party="end">End the party</button>`;
   }
   async function endParty() {
     const loaded = STATIONS.filter((s) => state.stations[s]?.ingredient);
@@ -1525,8 +1522,7 @@
   }
   $("#partyCard").addEventListener("click", (e) => {
     const a = e.target.closest("[data-party]")?.dataset.party;
-    if (a === "plan") $("#planner").scrollIntoView({ behavior: "smooth" });
-    else if (a === "end") endParty();
+    if (a === "end") endParty();
   });
   $("#btnClearMenu").onclick = async () => {
     if (!(await ask({ title: "Clear the whole menu?", text: "Every drink comes off the main screen. Built-in drinks can be added back from the library, and your own recipes are kept under Your recipes.", ok: "Clear the menu", danger: true }))) return;

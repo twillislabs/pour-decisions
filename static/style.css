@@ -482,13 +482,13 @@ body.kiosk .menu-note h2{font-size:22px}
 @media (min-width:701px){.phone-only{display:none}}
 
 /* ---- party card (top of Party & stations) ---- */
-.party-band{display:flex;flex-direction:column;gap:18px}
-.party-card{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;padding:22px 26px;border-radius:var(--r);
-  background:color-mix(in srgb,var(--c) 22%,var(--surface));border:3px solid var(--c)}
-.party-card h2{margin:2px 0 4px}
-.party-card p{margin:0;color:var(--muted);font-weight:600}
-.pc-kicker{font:800 13px var(--text);text-transform:uppercase;letter-spacing:.08em;color:var(--ink)}
-.pc-actions{display:flex;gap:10px;flex-wrap:wrap}
+.party-band{display:flex;flex-direction:column;gap:14px;padding-top:16px;padding-bottom:16px}
+.party-band:has(#partyCard.hidden):has(#unloadTodo.hidden){display:none}
+.party-card{display:flex;width:100%;max-width:1240px;box-sizing:border-box;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 8px 8px 16px;border-radius:999px;background:var(--surface);border:2px solid var(--line)}
+.party-card p{margin:0;flex:1;min-width:200px;color:var(--muted);font-weight:600;font-size:15px}
+.party-card p b{color:var(--ink)}
+.pc-dot{width:12px;height:12px;border-radius:50%;background:var(--c);flex:none}
+@media (max-width:600px){.party-card{border-radius:18px}}
 
 /* ---- first-run setup guide ---- */
 dialog.setup{width:min(760px,96vw)}
