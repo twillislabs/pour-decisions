@@ -355,7 +355,8 @@
   function renderAll() {
     document.body.classList.toggle("is-admin", !!state.admin);
     $("#btnAdmin").classList.toggle("on", !!state.admin);
-    $("#btnAdminText").textContent = state.admin ? "Admin on" : "Admin";
+    $("#btnAdminText").textContent = "Settings";
+    $("#btnAdmin").setAttribute("aria-label", state.admin ? "Settings (signed in as admin)" : "Settings: set up the bar (needs the admin PIN)");
     if (!state.admin && ["bottles", "maint", "log"].includes(view)) show("drinks");
     renderShelf(); renderWho(); renderDrinks(); renderLive(); renderLog(); renderParty();
     const th = state.theme;
@@ -1288,9 +1289,34 @@
   // ---------- events ----------
   $("#nav").onclick = (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.view); };
   $("#btnAdmin").onclick = () => {
-    if (state?.admin) return show("maint");
+    if (state?.admin) return toggleAdminMenu();
     openPin(state && !state.admin_configured ? "setup" : "login");
   };
+  // Signed in, the gear opens a short menu: settings, the party page, the setup guide and Sign out.
+  function toggleAdminMenu() {
+    const m = $("#adminMenu");
+    if (m.matches(":popover-open")) return m.hidePopover();
+    const r = $("#btnAdmin").getBoundingClientRect();
+    m.style.top = r.bottom + 8 + "px";
+    m.style.right = Math.max(8, innerWidth - r.right) + "px";
+    m.showPopover();
+    $("#btnAdmin").setAttribute("aria-expanded", "true");
+    m.querySelector("button").focus();
+  }
+  $("#adminMenu").addEventListener("toggle", (e) => { if (e.newState === "closed") $("#btnAdmin").setAttribute("aria-expanded", "false"); });
+  document.addEventListener("pointerdown", (e) => {
+    const m = $("#adminMenu");
+    if (m.matches(":popover-open") && !m.contains(e.target) && !$("#btnAdmin").contains(e.target)) m.hidePopover();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#adminMenu").matches(":popover-open")) { $("#adminMenu").hidePopover(); $("#btnAdmin").focus(); } });
+  $("#adminMenu").onclick = (e) => {
+    const a = e.target.closest("[data-am]")?.dataset.am; if (!a) return;
+    $("#adminMenu").hidePopover();
+    if (a === "logout") signOut();
+    else if (a === "setup") openSetup(0);
+    else show(a);
+  };
+  async function signOut() { await act(() => api("POST", "/api/admin/logout"), "Signed out. Guests see just the menu now."); show("drinks"); reconnect(); }
   $$("dialog [data-close]").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
   $$("dialog:not(#setupDlg)").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
   $("#drinkDlg").addEventListener("close", () => (openDrink = null));
@@ -1443,7 +1469,7 @@
   $("#wakeToggle").onchange = (e) => { localStorage.setItem("barsys.wake", e.target.checked ? "1" : "0"); applyWake(); };
   $("#btnFull").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
   $("#btnChangePin").onclick = () => openPin("change");
-  $("#btnLogout").onclick = async () => { await act(() => api("POST", "/api/admin/logout"), "Signed out"); show("drinks"); reconnect(); };
+  $("#btnLogout").onclick = signOut;
 
   function eLibNote() {
     const lib_ = $("#eLib").checked, menu = editingId ? editPrev?.on_menu : $("#eMenu").checked;

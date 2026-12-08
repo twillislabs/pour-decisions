@@ -46,10 +46,10 @@ h3{font-size:22px;margin:34px 0 6px}
 :focus-visible{outline:3px solid var(--sky);outline-offset:2px}
 
 /* ---- header + nav ---- */
-.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px var(--gut);padding-top:max(12px,env(safe-area-inset-top));background:var(--bg)}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px var(--gut);padding-top:max(12px,env(safe-area-inset-top));background:var(--bg)}
 .brand{display:flex;align-items:center;gap:10px;font:600 24px var(--display);letter-spacing:-.01em}
 .mark{width:34px;height:34px}
-.top-right{display:flex;align-items:center;gap:10px;flex:none}
+.top-right{display:flex;align-items:center;gap:14px;flex:none}
 .brand{min-width:0;white-space:nowrap}
 .top-right .chip-btn{flex:none;white-space:nowrap}
 .conn{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:700;color:var(--muted);white-space:nowrap}
@@ -472,6 +472,21 @@ body.kiosk .menu-note h2{font-size:22px}
 .sug-acts{display:flex;gap:8px;flex-wrap:wrap}
 .sug-almost{margin-top:22px}
 
+/* ---- settings (admin) button: a gear with a lock badge until signed in ---- */
+.admin-btn{position:relative;min-height:40px;padding:0 14px 0 10px;font-size:15px;gap:6px}
+.admin-btn>svg{width:22px;height:22px}
+.admin-badge{position:absolute;top:-5px;right:-5px;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;background:var(--sun);color:var(--hero-ink);border:2px solid var(--bg)}
+.admin-badge svg{width:10px;height:10px}
+.admin-btn.on .admin-badge{background:var(--lime)}
+.admin-btn.on .admin-badge svg{display:none}
+.admin-btn.on .admin-badge::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--hero-ink)}
+
+.admin-menu{position:fixed;inset:auto;margin:0;min-width:230px;padding:8px;border-radius:18px;background:var(--bg);color:var(--ink);border:3px solid var(--ink);box-shadow:0 14px 36px rgba(0,0,0,.45)}
+.admin-menu .am-head{margin:4px 10px 6px;font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.admin-menu button{display:flex;width:100%;align-items:center;min-height:46px;padding:0 12px;border:0;border-radius:12px;background:transparent;color:var(--ink);font:700 16px var(--text);text-align:left}
+.admin-menu button:hover,.admin-menu button:focus-visible{background:var(--surface2)}
+.admin-menu .am-out{margin-top:6px;border-top:2px solid var(--line);border-radius:0 0 12px 12px;color:var(--act)}
+
 /* ---- light / dark switch ---- */
 .icon-btn{width:44px;padding:0;justify-content:center;flex:none}
 .icon-btn .i-sun{display:none}
@@ -609,8 +624,10 @@ dialog.ask[open]{animation:pop .22s cubic-bezier(.3,1.4,.5,1)}
   .top{gap:8px}
   .brand{font-size:20px}
   .mark{width:30px;height:30px}
-  .top-right{gap:6px}
+  .top-right{gap:12px}
   .chip-btn{padding:0 12px}
+  .admin-btn{width:42px;height:42px;min-height:42px;padding:0;justify-content:center}
+  .admin-btn #btnAdminText{display:none}
   .conn #connText{display:none}
   .drink-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
   .card-top{height:150px;padding:12px 12px 0}
