@@ -44,12 +44,12 @@
 
 <nav class="nav" id="nav" aria-label="Sections">
   <button type="button" data-view="drinks" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14l-6 8v6h3v2H8v-2h3v-6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Drinks</span></button>
-  <button type="button" data-view="mix"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21h16M6 21V9h12v12M9 9V3h6v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Mix your own</span></button>
+  <button type="button" data-view="mix"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21h16M6 21V9h12v12M9 9V3h6v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Mix<span class="long"> your own</span></span></button>
   <button type="button" data-view="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17.5v.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>How to</span></button>
   <button type="button" data-view="library" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Library</span></button>
-  <button type="button" data-view="bottles" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="12" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 5h14M10 3h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 14h10" stroke="currentColor" stroke-width="2"/></svg><span>Stations</span></button>
+  <button type="button" data-view="bottles" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="12" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 5h14M10 3h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 14h10" stroke="currentColor" stroke-width="2"/></svg><span>Party<span class="long"> &amp; stations</span></span></button>
   <button type="button" data-view="maint" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Maintenance</span></button>
-  <button type="button" data-view="log" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h14M5 15h9M5 20h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Log</span></button>
+  <button type="button" data-view="log" class="adm tab-log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h14M5 15h9M5 20h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Log</span></button>
 </nav>
 
 <main>
@@ -67,7 +67,7 @@
     <div class="band body-band">
       <div class="menu-tools adm">
         <button id="btnLibrary" class="btn quiet" type="button">Browse the drink library</button>
-        <button id="btnThemes" class="btn quiet" type="button">Plan a party theme</button>
+        <button id="btnThemes" class="btn quiet" type="button">Plan a party</button>
         <button id="btnClearMenu" class="btn danger-quiet" type="button">Clear the menu</button>
       </div>
       <div id="menuNote" class="menu-note hidden" role="status"></div>
@@ -174,7 +174,7 @@
           <li>Choose a station A to F. The letters on the machine match the stations on screen.</li>
           <li>If the station had something else in it, <button type="button" class="linkish" data-help="h-empty">empty</button> and <button type="button" class="linkish" data-help="h-clean">clean it</button> first so flavours don't mix.</li>
           <li>Put the funnel in that station's slot on top of the machine and pour in the new ingredient, up to about 750 ml.</li>
-          <li>Open <b>Stations</b>, tap that station and start typing the name. Pick it from the list. Names that say <b>Unlocks</b> are what your recipes are waiting for.</li>
+          <li>Open <b>Party &amp; stations</b>, tap that station and start typing the name. Pick it from the list. Names that say <b>Unlocks</b> are what your recipes are waiting for.</li>
           <li>Prime the line: in <b>Maintenance</b>, put a spare glass on the tray and run that pump for about 10 ml. That pulls the new ingredient all the way through, so the first real drink is measured right.</li>
         </ol>
         <p class="tip">Recipes match stations by name, ignoring capitals, so "lime juice" in a recipe finds "Lime Juice" in station C. Picking from the list keeps them matching.</p></div>
@@ -189,9 +189,9 @@
           <li>In <b>Maintenance</b>, on that station's pump, tap <b>Drain</b> (sets a full station's worth) and then <b>Run</b>. The machine waits until it senses the jug, then pumps.</li>
           <li>Watch the spout. Once only air is coming out, tap <b>Emergency stop</b> so the pump doesn't keep running dry. If you know roughly how much was left, set that amount instead of Drain and it stops on its own.</li>
           <li>The station is now empty, but the inside and the line still taste of the old ingredient. <button type="button" class="linkish" data-help="h-clean">Clean it</button> next.</li>
-          <li>Pour the new ingredient in through the funnel, then in <b>Stations</b> change that station's name (or clear it if you're leaving it empty).</li>
+          <li>Pour the new ingredient in through the funnel, then in <b>Party &amp; stations</b> change that station's name (or clear it if you're leaving it empty).</li>
         </ol>
-        <p class="tip">Packing up after a party? <b>Unload everything</b> on the Stations page clears all six stations and the menu in one go, then lists each station to drain with a <b>Drain</b> button.</p>
+        <p class="tip">Packing up after a party? <b>End the party</b> at the top of Party &amp; stations clears all six stations, the menu and the guest names in one go, then lists each station to drain with a <b>Drain</b> button.</p>
         <p class="tip">What comes out is the same liquid you put in, so it's fine to funnel back into its bottle if the station was clean and it hasn't been sitting. Fresh juice over a day old: tip it.</p></div>
       </article>
 
@@ -261,7 +261,7 @@
         <div class="help-icon"><svg viewBox="0 0 60 60" aria-hidden="true"><path d="M10 50 24 12l26 26z" fill="#ff4f8b" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/><circle cx="40" cy="14" r="4" fill="#3ec1ff"/><circle cx="50" cy="26" r="3" fill="#3ddc97"/><circle cx="30" cy="8" r="3" fill="#ff8c42"/></svg></div>
         <div><h3>Party themes and the drink library <span class="badge">Admin</span></h3>
         <ol>
-          <li>Open <b>Stations</b> and pick a theme under <b>Plan a party</b>, or tap <b>Plan a party theme</b> on the Drinks page.</li>
+          <li>Open <b>Party &amp; stations</b> and pick a theme under <b>Plan a party</b>, or tap <b>Plan a party</b> on the Drinks page.</li>
           <li>Themes are yours to change: on the <b>Library</b> page, under <b>Themes</b>, edit a theme's name, colour and drinks, or make a new one. The editor shows how many of its drinks six stations can cover as you go.</li>
           <li>The bar picks the six ingredients that make the most drinks in that theme. Ingredients already loaded stay in their station, so you swap as few as possible.</li>
           <li>Tap drinks to leave them out or bring them back. The plan updates each time.</li>
@@ -344,7 +344,7 @@
         <div><h3>The admin PIN</h3>
         <ul>
           <li>Tap <b>Admin</b> at the top. The first time, it asks you to choose a PIN of 4 to 8 digits.</li>
-          <li>Admin unlocks <b>Stations</b>, recipe editing, <b>Maintenance</b> and the <b>Log</b>. A device stays signed in for 30 days.</li>
+          <li>Admin unlocks <b>Party &amp; stations</b>, recipe editing, <b>Maintenance</b> and the <b>Log</b>. A device stays signed in for 30 days.</li>
           <li>Five wrong PINs lock that device out for five minutes.</li>
           <li><b>Change admin PIN</b> in Maintenance signs every other device out.</li>
           <li>Forgot it? On the server, delete the <code>pin_hash</code> line from <code>data/admin.json</code> and restart; the next person to tap Admin sets a new one. Or set <code>BARSYS_ADMIN_PIN</code> in <code>.env</code>.</li>
@@ -423,6 +423,10 @@
   </section>
 
   <section class="view" id="view-bottles">
+    <div class="band party-band">
+      <div class="party-card" id="partyCard" aria-live="polite"></div>
+      <div id="unloadTodo" class="plan-out hidden" aria-live="polite"></div>
+    </div>
     <div class="band planner-band" id="planner">
       <h2>Plan a party</h2>
       <p class="sub">Pick a theme. The bar works out which six ingredients make the most of its drinks, keeping what's already in the stations where it can, so you swap as little as possible.</p>
@@ -430,9 +434,7 @@
       <div id="planOut" class="plan-out hidden" aria-live="polite"></div>
     </div>
     <div class="band">
-      <div class="row-between"><h2>What's in each station</h2>
-        <button id="btnUnload" class="btn danger-quiet" type="button">Unload everything</button></div>
-      <div id="unloadTodo" class="plan-out hidden" aria-live="polite"></div>
+      <h2>What's in each station</h2>
       <p class="sub">Start typing and pick from the list. Suggestions that say "Unlocks" are what your recipes are still waiting for. Fresh ingredients like juice are tracked: clean those stations within 24 hours. <button type="button" class="linkish" data-help="h-fill">How to fill a station</button></p>
       <div id="bottleList" class="bottle-list"></div>
     </div>
@@ -477,10 +479,12 @@
       <div class="settings">
         <label class="switch"><input type="checkbox" id="askWho"><span>Ask who each drink is for. Shows <b>Pouring for</b> with guest names, so people know whose drink is in the cup.</span></label>
         <button id="btnNewParty" class="btn quiet" type="button">Start a new party</button>
+        <button id="btnSetup" class="btn quiet" type="button">Run the setup guide</button>
       </div>
       <p class="sub" id="guestNote"></p>
       <p class="sub">The backup is the whole database: recipes, themes, stations and settings. Keep it somewhere safe; to restore, stop the server and put it back as <code>data/pour-decisions.db</code>.</p>
 
+      <p class="phone-only"><button type="button" class="btn quiet" id="btnOpenLog">Open the machine log</button></p>
       <h3>This screen</h3>
       <div class="settings">
         <div class="unit-default"><span>Appearance</span>
@@ -562,6 +566,20 @@
     <p class="sub">Tried-and-true recipes and your own. Tap <b>Add</b> to put one on the menu. To edit recipes and themes, use the <b>Library</b> page. Fizzy toppers, bitters and garnishes are done by hand, so they don't use up a station.</p>
     <div id="libFilter" class="filter-chips" role="tablist"></div>
     <div id="libList" class="lib-list"></div>
+  </div>
+</dialog>
+
+<!-- first-run setup guide -->
+<dialog id="setupDlg" class="sheet setup" aria-labelledby="suTitle">
+  <div class="sheet-body">
+    <button class="x" type="button" id="suLater" aria-label="Finish later">×</button>
+    <ol class="su-steps" id="suSteps" aria-label="Setup steps"></ol>
+    <div id="suBody" aria-live="polite"></div>
+    <div class="su-nav">
+      <button type="button" class="btn quiet" id="suBack">Back</button>
+      <button type="button" class="linkish" id="suSkip">Skip setup</button>
+      <button type="button" class="btn go" id="suNext">Next</button>
+    </div>
   </div>
 </dialog>
 
