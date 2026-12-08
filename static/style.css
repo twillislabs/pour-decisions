@@ -213,13 +213,13 @@ dialog::backdrop{background:rgba(29,15,46,.55)}
 .pad button.clear{font-size:18px;color:var(--muted)}
 
 /* ---- pour overlay ---- */
-.pour{position:fixed;inset:0;z-index:50;background:var(--c,var(--pink));color:var(--hero-ink);display:grid;place-items:center;padding:24px var(--gut);padding-bottom:max(24px,env(safe-area-inset-bottom))}
+.pour{--pi:light-dark(var(--hero-ink),var(--ink));position:fixed;inset:0;z-index:50;background:var(--c,var(--pink));color:var(--pi);display:grid;place-items:center;padding:24px var(--gut);padding-bottom:max(24px,env(safe-area-inset-bottom))}
 .pour-inner{display:grid;grid-template-columns:auto minmax(0,1fr);gap:clamp(24px,5vw,72px);align-items:center;max-width:1000px;width:100%}
 .pour h2{font-size:clamp(36px,6vw,64px)}
 .pour-for{font:600 22px var(--display);margin:0 0 8px}
-.pour .sub{color:var(--hero-ink);opacity:.85;font-size:19px}
+.pour .sub{color:var(--pi);opacity:.85;font-size:19px}
 .pour-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:22px}
-.pour .btn.quiet{background:#fff;color:var(--hero-ink);border-color:var(--hero-ink)}
+.pour .btn.quiet{background:light-dark(#fff,transparent);color:var(--pi);border-color:var(--pi)}
 .pour.waiting .glass-wrap{animation:bob 1.6s ease-in-out infinite}
 @keyframes bob{50%{transform:translateY(-10px)}}
 .mini{position:fixed;left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom));z-index:40;display:flex;align-items:center;gap:12px;min-height:56px;padding:0 10px 0 18px;border-radius:999px;border:3px solid var(--hero-ink);background:var(--sun);color:var(--hero-ink);font-weight:800;box-shadow:0 6px 0 var(--hero-ink);max-width:calc(100vw - 32px)}
@@ -330,6 +330,13 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .theme-pill{display:inline-block;margin:6px 0 0;background:var(--c,#fff);color:var(--hero-ink);border:3px solid var(--hero-ink);border-radius:999px;padding:6px 16px;font:600 18px var(--display)}
 .menu-tools{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
 .planner-band{background:color-mix(in srgb,var(--sun) 30%,var(--bg))}
+/* dark mode: the drink's colour as a glow on the dark ground, not a muddy full-screen tint */
+:root[data-theme=dark] .pour{background:radial-gradient(ellipse 70% 80% at 28% 50%,color-mix(in srgb,var(--c,var(--pink)) 45%,transparent),transparent 70%),#1d0f2e}
+:root[data-theme=dark] .planner-band{background:linear-gradient(180deg,color-mix(in srgb,var(--sun) 14%,var(--bg)),var(--bg))}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme]) .pour{background:radial-gradient(ellipse 70% 80% at 28% 50%,color-mix(in srgb,var(--c,var(--pink)) 45%,transparent),transparent 70%),#1d0f2e}
+  :root:not([data-theme]) .planner-band{background:linear-gradient(180deg,color-mix(in srgb,var(--sun) 14%,var(--bg)),var(--bg))}
+}
 .theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:12px}
 .theme-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;min-height:110px;padding:16px;border-radius:20px;border:3px solid var(--hero-ink);background:var(--c);color:var(--hero-ink);box-shadow:0 4px 0 var(--hero-ink)}
 .theme-card b{font:600 21px var(--display)}
@@ -570,6 +577,8 @@ dialog.ask[open]{animation:pop .22s cubic-bezier(.3,1.4,.5,1)}
 .hand-list .hi{width:22px;height:22px;flex:none}
 .hand-list.big{background:rgba(255,255,255,.85);color:var(--hero-ink);border-radius:18px;padding:14px 18px;margin-top:10px;font-size:19px;gap:10px;text-align:left}
 .hand-list.big li span:not(.sw){color:var(--hero-ink);opacity:.75;font-size:16px}
+:root[data-theme=dark] .pour .hand-list.big{background:rgba(255,255,255,.08);color:var(--ink);border:2px solid rgba(255,255,255,.14)}
+:root[data-theme=dark] .pour .hand-list.big li span:not(.sw){color:var(--ink)}
 .e-hand{display:flex;flex-direction:column;gap:8px}
 .e-hand-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto 44px;gap:8px;align-items:center}
 .e-hand-row input{background:var(--surface);border:2px solid var(--line);border-radius:14px;padding:10px 12px;font-size:16px;font-weight:600;outline:none;min-width:0}
