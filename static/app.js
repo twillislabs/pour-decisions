@@ -765,6 +765,61 @@
   $("#lpRestore").onclick = () => act(async () => { const r = await api("POST", "/api/recipes/restore"); refreshLibrary();
     toast(r.recipes.length || r.themes.length ? `Brought back ${r.recipes.length} recipe${r.recipes.length === 1 ? "" : "s"} and ${r.themes.length} theme${r.themes.length === 1 ? "" : "s"}` : "All the built-ins are already here"); });
 
+  // ---------- what can I make with… ----------
+  let sugHave = [], sugRes = null, sugTimer = null;
+  function openSuggest(prefillStations) {
+    if (prefillStations || !sugHave.length) sugHave = STATIONS.map((s) => state.stations[s]?.ingredient).filter(Boolean);
+    $("#sugInput").value = "";
+    renderSuggest(); runSuggest();
+    $("#sugDlg").showModal();
+  }
+  function sugAdd(v) {
+    v = (v || "").trim();
+    if (v && !sugHave.some((h) => h.toLowerCase() === v.toLowerCase())) { sugHave.push(v); runSuggest(); }
+    $("#sugInput").value = ""; renderSuggest();
+  }
+  function runSuggest() {
+    clearTimeout(sugTimer);
+    if (!sugHave.length) { sugRes = null; renderSuggest(); return; }
+    sugTimer = setTimeout(async () => {
+      try {
+        sugRes = await api("GET", "/api/suggest?" + sugHave.map((h) => "have=" + encodeURIComponent(h)).join("&"));
+      } catch (e) { toast(e.message, true); sugRes = null; }
+      renderSuggest();
+    }, 150);
+  }
+  function sugRow(x, almost) {
+    const act = x.on_menu ? `<span class="tag-on">On the menu</span>` : `<button type="button" class="btn go small" data-sugadd="${esc(x.id)}">Add</button>`;
+    return `<div class="lib-row" style="--c:${esc(x.color)}"><div class="lib-glass">${glassHTML(drinkLayers(x), { garnish: garnishFor(x) })}</div>
+      <div class="lib-text"><b>${esc(x.name)}</b>
+        <span class="lib-ings">${x.ingredients.map((i) => `${esc(i.ingredient)} ${fmt(i.ml)}`).join(" · ")}</span>
+        ${almost ? `<span class="need">Also needs ${esc(x.missing.join(", "))}</span>` : handSummary(x) ? `<span class="lib-extra">By hand: ${esc(handSummary(x))}</span>` : ""}</div>
+      <div class="lib-act">${act}</div></div>`;
+  }
+  function renderSuggest() {
+    $("#sugChips").innerHTML = sugHave.length ? sugHave.map((h, n) => `<span class="sug-chip">${esc(h)}<button type="button" data-sugdrop="${n}" aria-label="Remove ${esc(h)}">×</button></span>`).join("")
+      : `<span class="sub">Nothing yet. Add an ingredient above.</span>`;
+    const out = $("#sugOut");
+    if (!sugRes || !sugHave.length) { out.innerHTML = ""; return; }
+    const r = sugRes, notOn = r.ready.filter((x) => !x.on_menu);
+    const tips = [];
+    if (r.unused.length && r.ready.length) tips.push(`No recipe here uses ${esc(r.unused.join(", "))}.`);
+    if (r.best_additions.length) tips.push(`Add <b>${esc(r.best_additions[0].ingredient)}</b> to unlock ${r.best_additions[0].unlocks} more.`);
+    const distinct = new Set(r.ready.flatMap((x) => x.ingredients.map((i) => i.ingredient.toLowerCase()))).size;
+    out.innerHTML = `<div class="sug-head"><h3>You can make ${r.ready.length} drink${r.ready.length === 1 ? "" : "s"}</h3>
+        <div class="sug-acts">${notOn.length ? `<button type="button" class="btn go small" data-sugall="1">Add all ${notOn.length} to the menu</button>` : ""}
+          ${r.ready.length && distinct > 6 ? `<button type="button" class="btn quiet small" data-sugplan="1">Plan six stations for these</button>` : ""}</div></div>
+      ${tips.length ? `<p class="sub">${tips.join(" ")}</p>` : ""}
+      ${distinct > 6 ? `<p class="sub">These use ${distinct} different ingredients, more than the six stations hold. Plan the stations to make the most of them.</p>` : ""}
+      <div class="lib-list">${r.ready.map((x) => sugRow(x, false)).join("") || `<div class="empty-state">Nothing complete yet. Try adding a juice or a liqueur.</div>`}</div>
+      ${r.almost.length ? `<h3 class="sug-almost">One ingredient short (${r.almost.length})</h3><div class="lib-list">${r.almost.slice(0, 20).map((x) => sugRow(x, true)).join("")}</div>` : ""}`;
+  }
+  $("#sugForm").onsubmit = (e) => { e.preventDefault(); sugAdd($("#sugInput").value); };
+  $("#sugInput").addEventListener("change", (e) => { if (e.target.value.trim()) sugAdd(e.target.value); });
+  $("#sugStations").onclick = () => openSuggest(true);
+  $("#sugClear").onclick = () => { sugHave = []; sugRes = null; renderSuggest(); $("#sugInput").focus(); };
+  $("#lpSuggest").onclick = () => openSuggest(false);
+
   // ---------- party planner (admin) ----------
   let plan = null, planTheme = null, planIds = null, planBusy = false, menuMode = "replace";
   function renderThemes() {
@@ -772,9 +827,12 @@
     $("#themeGrid").innerHTML = lib.themes.map((t) => `<button type="button" class="theme-card ${t.id === planTheme ? "on" : ""}" data-theme="${t.id}" style="--c:${t.color}">
       <b>${esc(t.name)}</b><span>${esc(t.tagline)}</span><em>${t.drinks.length} drinks</em></button>`).join("");
   }
+  // the plan is for a saved theme, or for a hand-picked list (from "What can I make with…")
+  let planPicks = null;
+  const curTheme = () => lib.themes.find((t) => t.id === planTheme) || (planPicks && { id: null, name: "your chosen", drinks: planPicks });
   async function makePlan() {
     if (planBusy) return; planBusy = true;
-    const theme = lib.themes.find((t) => t.id === planTheme);
+    const theme = curTheme();
     const r = await act(() => api("POST", "/api/plan", { theme: planTheme, drink_ids: planIds }));
     planBusy = false;
     if (!r) return;
@@ -815,10 +873,10 @@
     out.classList.remove("hidden");
   }
   async function applyPlan() {
-    const theme = lib.themes.find((t) => t.id === planTheme);
+    const theme = curTheme();
     const changes = STATIONS.filter((s) => plan.stations[s].status === "new");
-    if (changes.length && !(await ask({ title: `Load ${theme.name}?`, text: `This renames ${changes.length} station${changes.length > 1 ? "s" : ""} and ${menuMode === "replace" ? "replaces" : "updates"} the menu. You'll need to empty and refill ${changes.length > 1 ? "them" : "it"} at the machine.`, ok: "Load this menu" }))) return;
-    const r = await act(() => api("POST", "/api/plan/apply", { theme: planTheme, drink_ids: planIds, tidy: true, replace_menu: menuMode === "replace" }), `${theme.name} menu loaded`);
+    if (changes.length && !(await ask({ title: theme.id ? `Load ${theme.name}?` : "Load these drinks?", text: `This renames ${changes.length} station${changes.length > 1 ? "s" : ""} and ${menuMode === "replace" ? "replaces" : "updates"} the menu. You'll need to empty and refill ${changes.length > 1 ? "them" : "it"} at the machine.`, ok: "Load this menu" }))) return;
+    const r = await act(() => api("POST", "/api/plan/apply", { theme: planTheme, drink_ids: planIds, tidy: true, replace_menu: menuMode === "replace" }), theme.id ? `${theme.name} menu loaded` : "Menu loaded");
     if (!r) return;
     plan = r; renderPlan(theme, true);
     toast(menuMode === "replace" ? `Fresh menu: ${r.added.length} drinks` : `${r.added.length} added to the menu${r.removed.length ? `, ${r.removed.length} taken off` : ""}`);
@@ -1069,7 +1127,18 @@
     if (t.dataset.sd && e.detail === 0) stepOnce(t);   // keyboard Enter/Space on a stepper button
     else if (t.dataset.drink) openDetail(t.dataset.drink);
     else if (t.id === "btnNewDrink") $("#addDlg").showModal();
-    else if (t.dataset.addpick) { $("#addDlg").close(); t.dataset.addpick === "new" ? openEditor(null, "menu") : $("#btnLibrary").click(); }
+    else if (t.dataset.addpick) { $("#addDlg").close(); t.dataset.addpick === "new" ? openEditor(null, "menu") : t.dataset.addpick === "suggest" ? openSuggest(false) : $("#btnLibrary").click(); }
+    else if (t.dataset.sugdrop !== undefined) { sugHave.splice(+t.dataset.sugdrop, 1); renderSuggest(); runSuggest(); }
+    else if (t.dataset.sugadd) act(async () => { const r = await api("POST", "/api/menu", { ids: [t.dataset.sugadd] }); runSuggest(); refreshLibrary(); return r; }, "Added to the menu");
+    else if (t.dataset.sugall) act(async () => { const ids = sugRes.ready.filter((x) => !x.on_menu).map((x) => x.id); const r = await api("POST", "/api/menu", { ids }); runSuggest(); refreshLibrary(); toast(`Added ${r.added.length} drinks`); });
+    else if (t.dataset.sugplan) {
+      planIds = sugRes.ready.map((x) => x.id); planPicks = [...planIds]; $("#sugDlg").close();
+      (lib ? Promise.resolve() : loadLibrary()).then(async () => {
+        planTheme = null; show("bottles");
+        const r = await act(() => api("POST", "/api/plan", { drink_ids: planIds }));
+        if (r) { plan = r; renderPlan(curTheme()); setTimeout(() => $("#planOut").scrollIntoView({ behavior: "smooth" }), 30); }
+      });
+    }
     else if (t.dataset.ltab) { lpTab = t.dataset.ltab; renderLibPage(); }
     else if (t.dataset.lpf) { lpFilter = t.dataset.lpf; renderLibRecipes(); }
     else if (t.dataset.lpon) act(async () => { const r = await api("POST", "/api/menu", { ids: [t.dataset.lpon] }); refreshLibrary(); return r; }, "Added to the menu");
@@ -1107,7 +1176,7 @@
       act(() => api("POST", "/api/maint/pump", { station: s, ml: cap }), `Draining ${s}: put a jug on the tray`);
     }
     else if (t.dataset.hq) HAND_PRESETS[t.dataset.hq].forEach((h, i, a) => handRow({ ...h }, i === a.length - 1 && !h.item));
-    else if (t.dataset.menumode) { menuMode = t.dataset.menumode; renderPlan(lib.themes.find((x) => x.id === planTheme)); }
+    else if (t.dataset.menumode) { menuMode = t.dataset.menumode; renderPlan(curTheme()); }
     else if (t.dataset.revoke) {
       const id = t.dataset.revoke;
       ask({ title: `Revoke the key for ${t.dataset.name}?`, text: "Anything using it stops working straight away.", ok: "Revoke", danger: true })
@@ -1115,9 +1184,9 @@
     }
     else if (t.dataset.libf) { libFilter = t.dataset.libf; renderLibrary(); }
     else if (t.dataset.libadd) act(async () => { const r = await api("POST", "/api/menu", { ids: [t.dataset.libadd] }); await loadLibrary(); return r; }, "Added to the menu");
-    else if (t.dataset.theme) { planTheme = t.dataset.theme; planIds = null; renderThemes(); makePlan(); }
+    else if (t.dataset.theme) { planTheme = t.dataset.theme; planIds = null; planPicks = null; renderThemes(); makePlan(); }
     else if (t.dataset.pdrink) {
-      const theme = lib.themes.find((x) => x.id === planTheme), id = t.dataset.pdrink;
+      const theme = curTheme(), id = t.dataset.pdrink;
       const cur = planIds || [...theme.drinks];
       planIds = cur.includes(id) ? cur.filter((x) => x !== id) : theme.drinks.filter((x) => x === id || cur.includes(x));
       if (!planIds.length) { planIds = cur; return toast("Keep at least one drink", true); }

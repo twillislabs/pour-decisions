@@ -239,7 +239,7 @@
         <div class="help-icon"><svg viewBox="0 0 60 60" aria-hidden="true"><rect x="12" y="8" width="36" height="44" rx="5" fill="#fff" stroke="#2a1240" stroke-width="3"/><path d="M19 20h22M19 29h22M19 38h14" stroke="#2a1240" stroke-width="3" stroke-linecap="round"/></svg></div>
         <div><h3>Add or change a recipe <span class="badge">Admin</span></h3>
         <ol>
-          <li>On <b>Drinks</b>, tap <b>New drink</b> at the end of the list. Choose <b>Pick from the library</b> to add a ready-made recipe, or <b>Create from scratch</b>. To change one, open it and tap <b>Edit recipe</b>.</li>
+          <li>On <b>Drinks</b>, tap <b>New drink</b> at the end of the list. Choose <b>Pick from the library</b> to add a ready-made recipe, <b>What can I make with…</b> to list the ingredients you've got and see every drink they make, or <b>Create from scratch</b>. To change one, open it and tap <b>Edit recipe</b>.</li>
           <li>Give it a name, a short description and a card colour.</li>
           <li>Add up to six ingredients. Start typing and pick from the list so names match your stations. Set each amount with the − and + buttons (hold to go faster).</li>
           <li>Choose where it lives: on the menu now, in the drink library, or both. A recipe that's only on the menu is deleted when it comes off.</li>
@@ -364,7 +364,7 @@
     }
   }
 }</code></pre>
-        <p><b>Tools it offers:</b> get_bar_status, list_menu, pour_drink, pour_custom, cancel_pour, set_station, search_drink_library, add_drinks_to_menu, create_recipe, remove_from_menu, delete_recipe, clear_menu, unload_all, list_themes, save_theme, plan_theme, apply_theme, run_pump.</p>
+        <p><b>Tools it offers:</b> get_bar_status, list_menu, pour_drink, pour_custom, cancel_pour, set_station, search_drink_library, suggest_drinks_for, add_drinks_to_menu, create_recipe, remove_from_menu, delete_recipe, clear_menu, unload_all, list_themes, save_theme, plan_theme, apply_theme, run_pump.</p>
         <p class="tip">A pour from an agent works like one from the screen: the machine waits until someone puts the mixer cup on the tray. Revoke a key in Maintenance at any time. The API reference page loads its look from the internet, so open it from a computer with internet access; the API itself works offline. If you reach the bar from outside your home over https, keys travel safely. Don't expose it over plain http to the internet.</p></div>
       </article>
 
@@ -395,6 +395,7 @@
         <p class="sub">Every recipe the bar knows: the built-in ones and your own. Edit any of them; changes show up on the menu and in themes straight away.</p>
         <div class="lib-tools">
           <input id="lpSearch" class="grow" type="search" placeholder="Search by name or ingredient" autocomplete="off">
+          <button id="lpSuggest" class="btn quiet small" type="button">What can I make with…</button>
           <button id="lpNew" class="btn go small" type="button">New recipe</button>
         </div>
         <div id="lpFilter" class="filter-chips" role="tablist"></div>
@@ -561,7 +562,26 @@
       <button type="button" class="add-choice" data-addpick="new" style="--c:var(--sun)">
         <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 8h28l-6 32H16z" fill="#fff" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/><path d="M24 17v12M18 23h12" stroke="#ff4f8b" stroke-width="3.5" stroke-linecap="round"/></svg>
         <b>Create from scratch</b><span>Your own recipe, saved to the library if you like</span></button>
+      <button type="button" class="add-choice" data-addpick="suggest" style="--c:var(--lime)">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="21" cy="21" r="13" fill="#fff" stroke="#2a1240" stroke-width="3"/><path d="M31 31l10 10" stroke="#2a1240" stroke-width="4" stroke-linecap="round"/><circle cx="17" cy="19" r="3" fill="#ff8c42"/><circle cx="25" cy="23" r="3" fill="#3ddc97"/></svg>
+        <b>What can I make with…</b><span>List what you've got and get drinks to add</span></button>
     </div>
+  </div>
+</dialog>
+
+<!-- what can I make with… (admin) -->
+<dialog id="sugDlg" class="sheet">
+  <div class="sheet-body">
+    <button class="x" type="button" data-close aria-label="Close">×</button>
+    <h2>What can I make with…</h2>
+    <p class="sub">Add the ingredients you've got. "Rum" covers every rum. Ice, soda and garnishes don't count, since they're added by hand.</p>
+    <form id="sugForm" class="sug-form">
+      <input id="sugInput" data-ac placeholder="Type an ingredient, e.g. tequila" autocomplete="off" autocapitalize="words" enterkeyhint="done" role="combobox" aria-expanded="false" aria-label="Ingredient">
+      <button class="btn quiet" type="submit">Add</button>
+    </form>
+    <div id="sugChips" class="sug-chips" aria-live="polite"></div>
+    <p class="sug-links"><button type="button" class="linkish" id="sugStations">Use what's in the stations</button> · <button type="button" class="linkish" id="sugClear">Start again</button></p>
+    <div id="sugOut" aria-live="polite"></div>
   </div>
 </dialog>
 

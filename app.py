@@ -11,7 +11,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, Security, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, Security, WebSocket, WebSocketDisconnect
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -553,6 +553,61 @@ async def restore_builtins():
     return out
 
 
+# ---- "what can I make with…" ------------------------------------------------------------------
+def _covers(have: list[str], ingredient: str) -> str | None:
+    """Which of `have` supplies this ingredient: an exact name, or a word match such as
+    "rum" for "White Rum" or "lime" for "Lime Juice". Returns the matching entry or None."""
+    ing = norm(ingredient)
+    words = ing.split()
+    for h in have:
+        hn = norm(h)
+        if hn == ing:
+            return h
+    for h in have:
+        hw = norm(h).split()
+        if hw and any(words[i:i + len(hw)] == hw for i in range(len(words) - len(hw) + 1)):
+            return h
+    return None
+
+
+def suggest_drinks(have: list[str], allow_missing: int = 1) -> dict:
+    have = [h.strip() for h in have if h.strip()]
+    ready, almost = [], []
+    used: set[str] = set()
+    for r in db.library():
+        missing = [i["ingredient"] for i in r["ingredients"] if not _covers(have, i["ingredient"])]
+        row = {"id": r["id"], "name": r["name"], "color": r["color"], "description": r["description"],
+               "ingredients": r["ingredients"], "hand": r["hand"], "on_menu": r["on_menu"],
+               "builtin": r["builtin"], "zero_proof": r["zero_proof"], "missing": missing}
+        if not missing:
+            ready.append(row)
+            used |= {_covers(have, i["ingredient"]) for i in r["ingredients"]}
+        elif len(missing) <= allow_missing:
+            almost.append(row)
+    ready.sort(key=lambda x: (x["on_menu"], -len(x["ingredients"]), x["name"]))
+    almost.sort(key=lambda x: (len(x["missing"]), x["on_menu"], x["name"]))
+    # what one more ingredient would unlock the most
+    unlock: dict[str, int] = {}
+    for x in almost:
+        if len(x["missing"]) == 1:
+            unlock[x["missing"][0]] = unlock.get(x["missing"][0], 0) + 1
+    best = sorted(unlock.items(), key=lambda kv: -kv[1])[:5]
+    return {"have": have, "ready": ready, "almost": almost,
+            "unused": [h for h in have if h not in used],
+            "best_additions": [{"ingredient": k, "unlocks": n} for k, n in best]}
+
+
+@app.get("/api/suggest", tags=["library"], summary="Suggest drinks you can make from a list of ingredients")
+async def suggest_api(have: list[str] = Query([], description="Ingredients you have. Leave empty to use the stations."),
+                      allow_missing: int = Query(1, ge=0, le=2, description="Also list drinks this many ingredients short")):
+    """Matches every library recipe against the ingredients. Names match exactly or by whole words,
+    so "rum" covers White Rum and Dark Rum. Only what the machine pours counts; by-hand items like ice
+    and soda are assumed. `best_additions` says which one extra ingredient would unlock the most."""
+    if not have:
+        have = [st["ingredient"] for st in db.stations().values() if st["ingredient"]]
+    return suggest_drinks(have[:30], allow_missing)
+
+
 # ---- the menu ------------------------------------------------------------------------------
 class MenuIds(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=200, description="Recipe ids")
@@ -948,6 +1003,18 @@ def search_drink_library(query: str = "", theme: str = "", ready_only: bool = Fa
                     "serve": x["serve"], "zero_proof": x["zero_proof"], "builtin": x["builtin"],
                     "missing": missing, "on_menu": x["on_menu"]})
     return out[:max(1, limit)]
+
+
+@mcp_server.tool(annotations=RO)
+def suggest_drinks_for(ingredients: list[str] | None = None, allow_missing: int = 1) -> dict:
+    """Which library drinks can be made from these ingredients (default: what's in the stations now),
+    which are one ingredient short, and which single extra ingredient would unlock the most.
+    "rum" matches White Rum and Dark Rum. Follow with add_drinks_to_menu or plan_theme(library_ids=...)."""
+    have = ingredients or [st["ingredient"] for st in db.stations().values() if st["ingredient"]]
+    r = suggest_drinks(have[:30], max(0, min(2, allow_missing)))
+    brief = lambda x: {"id": x["id"], "name": x["name"], "on_menu": x["on_menu"], "missing": x["missing"]}
+    return {"have": r["have"], "can_make": [brief(x) for x in r["ready"]], "almost": [brief(x) for x in r["almost"]],
+            "best_additions": r["best_additions"], "unused": r["unused"]}
 
 
 @mcp_server.tool(annotations=ACT)

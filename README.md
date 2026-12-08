@@ -37,6 +37,8 @@ mixer cup on the tray, and the machine does the rest.
   already loaded where it can, so you swap as few stations as possible.
 - **A drink library you can make your own.** About 70 built-in recipes and 10 themes, all editable,
   plus your own. Edited a built-in? One tap puts the original back.
+- **"What can I make with…"** List what's in the cupboard and it shows every drink those make, the
+  ones you're one bottle short of, and which single extra ingredient would unlock the most.
 - **Kiosk mode.** No scrolling, swipe between pages, the screen stays awake, and it wanders back to
   the menu when nobody's touching it. Made for a wall tablet or a Raspberry Pi with a touchscreen.
 - **Admin behind a PIN.** Stations, recipes, maintenance (run pumps, drain, calibrate, raw
@@ -164,7 +166,7 @@ claude mcp add --transport http pour-decisions http://bar.local:8420/mcp \
   --header "Authorization: Bearer bk_…"
 ```
 
-It offers 18 tools, from `get_bar_status` and `pour_drink` to `save_theme` and `apply_theme`. An
+It offers 19 tools, from `get_bar_status` and `pour_drink` to `suggest_drinks_for` and `apply_theme`. An
 agent can plan a whole party and then tell you which stations to refill.
 
 ## The Bluetooth protocol

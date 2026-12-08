@@ -157,3 +157,33 @@ def test_mcp_tools(client, api_key):
         assert name in tools
     r = _mcp(client, api_key, "tools/call", {"name": "search_drink_library", "arguments": {"query": "paloma"}}).json()
     assert "Paloma" in r["result"]["content"][0]["text"]
+
+
+def test_suggest_from_ingredients(client):
+    r = client.get("/api/suggest", params={"have": ["Tequila", "Triple Sec", "Lime Juice"]}).json()
+    assert "Margarita" in [x["name"] for x in r["ready"]]
+    assert all(not x["missing"] for x in r["ready"])
+    assert all(len(x["missing"]) == 1 for x in r["almost"])
+    assert r["best_additions"] and r["best_additions"][0]["unlocks"] >= 1
+
+
+def test_suggest_matches_whole_words(app_module):
+    covers = app_module._covers
+    assert covers(["rum"], "White Rum") == "rum"
+    assert covers(["lime"], "Lime Juice") == "lime"
+    assert covers(["gin"], "Ginger Beer") is None           # not a word match
+    assert covers(["Vodka"], "vodka") == "Vodka"
+
+
+def test_suggest_defaults_to_the_stations(admin):
+    admin.put("/api/stations/A", json={"ingredient": "Vodka"})
+    admin.put("/api/stations/B", json={"ingredient": "Orange Juice"})
+    r = admin.get("/api/suggest").json()
+    assert r["have"] == ["Vodka", "Orange Juice"]
+    assert "Screwdriver" in [x["name"] for x in r["ready"]]
+
+
+def test_suggest_strict(client):
+    r = client.get("/api/suggest", params={"have": ["Vodka"], "allow_missing": 0}).json()
+    assert r["almost"] == []
+    assert client.get("/api/suggest", params={"have": ["Vodka"], "allow_missing": 5}).status_code == 422
