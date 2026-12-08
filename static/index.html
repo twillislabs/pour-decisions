@@ -5,8 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Pour Decisions</title>
 <meta name="claude:search" content="A touch-friendly home bar menu for a Barsys 360 cocktail machine. Guests tap a drink card or mix their own from the six loaded stations, then watch a big glass fill up while the machine pours. Bright party colours, drawn layered glasses and bottles, with a PIN-locked admin area for bottle setup, recipes and manual pump control. Like a self-service kiosk or bar menu app.">
-<meta name="theme-color" content="#ffd23f" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1d0f2e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#1d0f2e" id="metaTheme">
+<script>
+  // Dark unless this screen chose otherwise ("light", or "system" to follow the device). Set before
+  // the page paints, so there's no flash of the wrong colours.
+  (function () {
+    var t = localStorage.getItem("pd.theme") || "dark";
+    if (t !== "system") document.documentElement.dataset.theme = t;
+  })();
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pour Decisions">
@@ -19,6 +26,13 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<div id="adminMenu" class="admin-menu" popover="manual" role="menu" aria-label="Settings">
+  <p class="am-head">Signed in as admin</p>
+  <button type="button" role="menuitem" data-am="maint">Bar settings</button>
+  <button type="button" role="menuitem" data-am="bottles">Party &amp; stations</button>
+  <button type="button" role="menuitem" data-am="setup">Run the setup guide</button>
+  <button type="button" role="menuitem" data-am="logout" class="am-out">Sign out</button>
+</div>
 <header class="top">
   <div class="brand">
     <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path d="M8 7h24l-3 26a3 3 0 0 1-3 3H14a3 3 0 0 1-3-3z" fill="var(--sun)" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/><path d="M10 17h20l-1.6 15.5a2 2 0 0 1-2 1.8H13.6a2 2 0 0 1-2-1.8z" fill="var(--pink)"/><circle cx="31" cy="8" r="6" fill="var(--lime)" stroke="var(--ink)" stroke-width="2.5"/></svg>
@@ -26,22 +40,23 @@
   </div>
   <div class="top-right">
     <button id="btnUnit" class="chip-btn unit-btn" type="button" aria-label="Switch between millilitres and ounces"><span data-u="ml">ml</span><span data-u="oz">oz</span></button>
+    <button id="btnTheme" class="chip-btn icon-btn" type="button" aria-label="Switch to light mode" title="Light or dark"><svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
     <span id="conn" class="conn off" role="status"><span class="dot"></span><span id="connText">Connecting</span></span>
-    <button id="btnAdmin" class="chip-btn" type="button">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-      <span id="btnAdminText">Admin</span>
+    <button id="btnAdmin" class="chip-btn admin-btn" type="button" aria-haspopup="menu" aria-controls="adminMenu" aria-label="Settings: set up the bar (needs the admin PIN)" title="Set up the bar and change settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span id="btnAdminText">Settings</span><i class="admin-badge" aria-hidden="true"><svg viewBox="0 0 12 12"><rect x="2.5" y="5.5" width="7" height="5" rx="1.2" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></i>
     </button>
   </div>
 </header>
 
 <nav class="nav" id="nav" aria-label="Sections">
   <button type="button" data-view="drinks" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14l-6 8v6h3v2H8v-2h3v-6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Drinks</span></button>
-  <button type="button" data-view="mix"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21h16M6 21V9h12v12M9 9V3h6v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Mix your own</span></button>
+  <button type="button" data-view="mix"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21h16M6 21V9h12v12M9 9V3h6v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Mix<span class="long"> your own</span></span></button>
   <button type="button" data-view="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17.5v.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>How to</span></button>
   <button type="button" data-view="library" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Library</span></button>
-  <button type="button" data-view="bottles" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="12" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 5h14M10 3h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 14h10" stroke="currentColor" stroke-width="2"/></svg><span>Stations</span></button>
+  <button type="button" data-view="bottles" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="12" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 5h14M10 3h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 14h10" stroke="currentColor" stroke-width="2"/></svg><span>Party<span class="long"> &amp; stations</span></span></button>
   <button type="button" data-view="maint" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Maintenance</span></button>
-  <button type="button" data-view="log" class="adm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h14M5 15h9M5 20h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Log</span></button>
+  <button type="button" data-view="log" class="adm tab-log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h14M5 15h9M5 20h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Log</span></button>
 </nav>
 
 <main>
@@ -59,7 +74,7 @@
     <div class="band body-band">
       <div class="menu-tools adm">
         <button id="btnLibrary" class="btn quiet" type="button">Browse the drink library</button>
-        <button id="btnThemes" class="btn quiet" type="button">Plan a party theme</button>
+        <button id="btnThemes" class="btn quiet" type="button">Plan a party</button>
         <button id="btnClearMenu" class="btn danger-quiet" type="button">Clear the menu</button>
       </div>
       <div id="menuNote" class="menu-note hidden" role="status"></div>
@@ -166,7 +181,7 @@
           <li>Choose a station A to F. The letters on the machine match the stations on screen.</li>
           <li>If the station had something else in it, <button type="button" class="linkish" data-help="h-empty">empty</button> and <button type="button" class="linkish" data-help="h-clean">clean it</button> first so flavours don't mix.</li>
           <li>Put the funnel in that station's slot on top of the machine and pour in the new ingredient, up to about 750 ml.</li>
-          <li>Open <b>Stations</b>, tap that station and start typing the name. Pick it from the list. Names that say <b>Unlocks</b> are what your recipes are waiting for.</li>
+          <li>Open <b>Party &amp; stations</b>, tap that station and start typing the name. Pick it from the list. Names that say <b>Unlocks</b> are what your recipes are waiting for.</li>
           <li>Prime the line: in <b>Maintenance</b>, put a spare glass on the tray and run that pump for about 10 ml. That pulls the new ingredient all the way through, so the first real drink is measured right.</li>
         </ol>
         <p class="tip">Recipes match stations by name, ignoring capitals, so "lime juice" in a recipe finds "Lime Juice" in station C. Picking from the list keeps them matching.</p></div>
@@ -181,9 +196,9 @@
           <li>In <b>Maintenance</b>, on that station's pump, tap <b>Drain</b> (sets a full station's worth) and then <b>Run</b>. The machine waits until it senses the jug, then pumps.</li>
           <li>Watch the spout. Once only air is coming out, tap <b>Emergency stop</b> so the pump doesn't keep running dry. If you know roughly how much was left, set that amount instead of Drain and it stops on its own.</li>
           <li>The station is now empty, but the inside and the line still taste of the old ingredient. <button type="button" class="linkish" data-help="h-clean">Clean it</button> next.</li>
-          <li>Pour the new ingredient in through the funnel, then in <b>Stations</b> change that station's name (or clear it if you're leaving it empty).</li>
+          <li>Pour the new ingredient in through the funnel, then in <b>Party &amp; stations</b> change that station's name (or clear it if you're leaving it empty).</li>
         </ol>
-        <p class="tip">Packing up after a party? <b>Unload everything</b> on the Stations page clears all six stations and the menu in one go, then lists each station to drain with a <b>Drain</b> button.</p>
+        <p class="tip">Packing up after a party? <b>End the party</b> at the top of Party &amp; stations clears all six stations, the menu and the guest names in one go, then lists each station to drain with a <b>Drain</b> button.</p>
         <p class="tip">What comes out is the same liquid you put in, so it's fine to funnel back into its bottle if the station was clean and it hasn't been sitting. Fresh juice over a day old: tip it.</p></div>
       </article>
 
@@ -232,7 +247,8 @@
             <li>Switch off screen blanking in the OS settings as well, as a back-up to the wake lock.</li>
           </ol></div>
         </div>
-        <p class="tip"><b>Leaving kiosk mode:</b> open <code class="url">/?kiosk=0</code> on that device. On the small computer, plug in a keyboard and press Alt+F4 to close Chromium. Admins can still unlock everything from the <b>Admin</b> button while in kiosk mode, and the Maintenance page has <b>Keep this screen on</b> and <b>Full screen</b> switches for a one-off.</p></div>
+        <p class="tip"><b>Leaving kiosk mode:</b> open <code class="url">/?kiosk=0</code> on that device. On the small computer, plug in a keyboard and press Alt+F4 to close Chromium. Admins can still unlock everything from the <b>Settings</b> (gear) button while in kiosk mode, and the Maintenance page has <b>Keep this screen on</b> and <b>Full screen</b> switches for a one-off.</p></div>
+        <p class="tip"><b>Guests' own phones:</b> in <b>Maintenance → Guest QR code</b>, check the address and tap <b>Print the sign</b>. Anyone on the same Wi-Fi scans it and lands on the menu.</p>
       </article>
 
       <article class="help" id="h-recipes" style="--hc:var(--tang)">
@@ -253,7 +269,7 @@
         <div class="help-icon"><svg viewBox="0 0 60 60" aria-hidden="true"><path d="M10 50 24 12l26 26z" fill="#ff4f8b" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/><circle cx="40" cy="14" r="4" fill="#3ec1ff"/><circle cx="50" cy="26" r="3" fill="#3ddc97"/><circle cx="30" cy="8" r="3" fill="#ff8c42"/></svg></div>
         <div><h3>Party themes and the drink library <span class="badge">Admin</span></h3>
         <ol>
-          <li>Open <b>Stations</b> and pick a theme under <b>Plan a party</b>, or tap <b>Plan a party theme</b> on the Drinks page.</li>
+          <li>Open <b>Party &amp; stations</b> and pick a theme under <b>Plan a party</b>, or tap <b>Plan a party</b> on the Drinks page.</li>
           <li>Themes are yours to change: on the <b>Library</b> page, under <b>Themes</b>, edit a theme's name, colour and drinks, or make a new one. The editor shows how many of its drinks six stations can cover as you go.</li>
           <li>The bar picks the six ingredients that make the most drinks in that theme. Ingredients already loaded stay in their station, so you swap as few as possible.</li>
           <li>Tap drinks to leave them out or bring them back. The plan updates each time.</li>
@@ -335,11 +351,11 @@
         <div class="help-icon"><svg viewBox="0 0 60 60" aria-hidden="true"><rect x="14" y="26" width="32" height="26" rx="6" fill="#ffd23f" stroke="#2a1240" stroke-width="3"/><path d="M21 26v-6a9 9 0 0 1 18 0v6" fill="none" stroke="#2a1240" stroke-width="3"/><circle cx="30" cy="38" r="3.5" fill="#2a1240"/></svg></div>
         <div><h3>The admin PIN</h3>
         <ul>
-          <li>Tap <b>Admin</b> at the top. The first time, it asks you to choose a PIN of 4 to 8 digits.</li>
-          <li>Admin unlocks <b>Stations</b>, recipe editing, <b>Maintenance</b> and the <b>Log</b>. A device stays signed in for 30 days.</li>
+          <li>Tap <b>Settings</b> (the gear) at the top. The first time, it asks you to choose a PIN of 4 to 8 digits.</li>
+          <li>Admin unlocks <b>Party &amp; stations</b>, recipe editing, <b>Maintenance</b> and the <b>Log</b>. A device stays signed in for 30 days.</li>
           <li>Five wrong PINs lock that device out for five minutes.</li>
           <li><b>Change admin PIN</b> in Maintenance signs every other device out.</li>
-          <li>Forgot it? On the server, delete the <code>pin_hash</code> line from <code>data/admin.json</code> and restart; the next person to tap Admin sets a new one. Or set <code>BARSYS_ADMIN_PIN</code> in <code>.env</code>.</li>
+          <li>Forgot it? On the server, set <code>BARSYS_ADMIN_PIN</code> in <code>.env</code> and restart. That PIN works straight away and takes over from the old one.</li>
         </ul></div>
       </article>
       <article class="help wide" id="h-dev" style="--hc:var(--grape,#b98cff)">
@@ -415,6 +431,10 @@
   </section>
 
   <section class="view" id="view-bottles">
+    <div class="band party-band">
+      <div class="party-card" id="partyCard" aria-live="polite"></div>
+      <div id="unloadTodo" class="plan-out hidden" aria-live="polite"></div>
+    </div>
     <div class="band planner-band" id="planner">
       <h2>Plan a party</h2>
       <p class="sub">Pick a theme. The bar works out which six ingredients make the most of its drinks, keeping what's already in the stations where it can, so you swap as little as possible.</p>
@@ -422,9 +442,7 @@
       <div id="planOut" class="plan-out hidden" aria-live="polite"></div>
     </div>
     <div class="band">
-      <div class="row-between"><h2>What's in each station</h2>
-        <button id="btnUnload" class="btn danger-quiet" type="button">Unload everything</button></div>
-      <div id="unloadTodo" class="plan-out hidden" aria-live="polite"></div>
+      <h2>What's in each station</h2>
       <p class="sub">Start typing and pick from the list. Suggestions that say "Unlocks" are what your recipes are still waiting for. Fresh ingredients like juice are tracked: clean those stations within 24 hours. <button type="button" class="linkish" data-help="h-fill">How to fill a station</button></p>
       <div id="bottleList" class="bottle-list"></div>
     </div>
@@ -469,12 +487,26 @@
       <div class="settings">
         <label class="switch"><input type="checkbox" id="askWho"><span>Ask who each drink is for. Shows <b>Pouring for</b> with guest names, so people know whose drink is in the cup.</span></label>
         <button id="btnNewParty" class="btn quiet" type="button">Start a new party</button>
+        <button id="btnSetup" class="btn quiet" type="button">Run the setup guide</button>
       </div>
       <p class="sub" id="guestNote"></p>
       <p class="sub">The backup is the whole database: recipes, themes, stations and settings. Keep it somewhere safe; to restore, stop the server and put it back as <code>data/pour-decisions.db</code>.</p>
-
+      <h3>Guest QR code</h3>
+      <p class="sub">Print a sign for the bar. Guests on the same Wi-Fi scan it and land straight on the drinks menu.</p>
+      <div class="qr-box">
+        <img id="qrPreview" class="qr-img" alt="QR code for the guest menu" width="168" height="168">
+        <div class="qr-form">
+          <label class="field"><span>Address guests open</span><input id="qrUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:8420"></label>
+          <p class="qr-warn hidden" id="qrWarn">Phones can't reach <b>localhost</b>. Use this server's network address, like <code>http://192.168.1.20:8420</code>, or a name like <code>http://bar.local:8420</code>.</p>
+          <label class="field"><span>Wi-Fi name to print (optional)</span><input id="qrWifi" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Home Wi-Fi"></label>
+          <div class="row-btns"><button id="btnQrPrint" class="btn go" type="button">Print the sign</button><button id="btnQrTest" class="btn quiet" type="button">Open the link</button></div>
+        </div>
+      </div>
+      <p class="phone-only"><button type="button" class="btn quiet" id="btnOpenLog">Open the machine log</button></p>
       <h3>This screen</h3>
       <div class="settings">
+        <div class="unit-default"><span>Appearance</span>
+          <div class="seg three tiny-seg" id="themeSeg"><button type="button" data-themepick="dark">Dark</button><button type="button" data-themepick="light">Light</button><button type="button" data-themepick="system">Match device</button></div></div>
         <label class="switch"><input type="checkbox" id="wakeToggle"><span>Keep this screen on (good for a wall tablet)</span></label>
         <button id="btnFull" class="btn quiet" type="button">Full screen</button>
         <button id="btnChangePin" class="btn quiet" type="button">Change admin PIN</button>
@@ -552,6 +584,20 @@
     <p class="sub">Tried-and-true recipes and your own. Tap <b>Add</b> to put one on the menu. To edit recipes and themes, use the <b>Library</b> page. Fizzy toppers, bitters and garnishes are done by hand, so they don't use up a station.</p>
     <div id="libFilter" class="filter-chips" role="tablist"></div>
     <div id="libList" class="lib-list"></div>
+  </div>
+</dialog>
+
+<!-- first-run setup guide -->
+<dialog id="setupDlg" class="sheet setup" aria-labelledby="suTitle">
+  <div class="sheet-body">
+    <button class="x" type="button" id="suLater" aria-label="Finish later">×</button>
+    <ol class="su-steps" id="suSteps" aria-label="Setup steps"></ol>
+    <div id="suBody" aria-live="polite"></div>
+    <div class="su-nav">
+      <button type="button" class="btn quiet" id="suBack">Back</button>
+      <button type="button" class="linkish" id="suSkip">Skip setup</button>
+      <button type="button" class="btn go" id="suNext">Next</button>
+    </div>
   </div>
 </dialog>
 
@@ -675,6 +721,17 @@
 </dialog>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<!-- printed by "Print the sign"; hidden on screen -->
+<section id="qrSheet" class="qr-sheet" aria-hidden="true">
+  <svg class="qs-mark" viewBox="0 0 40 40"><path d="M8 7h24l-3 26a3 3 0 0 1-3 3H14a3 3 0 0 1-3-3z" fill="#ffd23f" stroke="#1d0f2e" stroke-width="2.5" stroke-linejoin="round"/><circle cx="31" cy="8" r="5" fill="#3ddc97" stroke="#1d0f2e" stroke-width="2.5"/></svg>
+  <h1>Thirsty?</h1>
+  <p class="qs-lead">Scan for the drinks menu</p>
+  <img id="qsImg" alt="">
+  <p class="qs-wifi hidden" id="qsWifi"></p>
+  <p class="qs-steps">Point your phone's camera at the code, pick a drink and tap <b>Make it</b>.</p>
+  <p class="qs-url" id="qsUrl"></p>
+  <p class="qs-brand">Pour Decisions</p>
+</section>
 <script src="/static/app.js"></script>
 </body>
 </html>

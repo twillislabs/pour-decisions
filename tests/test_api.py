@@ -116,13 +116,25 @@ def test_plan_and_apply_theme(admin):
     assert "Cuba Libre" not in [d["name"] for d in s["drinks"]]
 
 
-def test_unload_everything(admin):
+def test_end_the_party(admin):
     admin.post("/api/plan/apply", json={"theme": "margarita", "replace_menu": True})
-    r = admin.post("/api/unload", json={"clear_menu": True}).json()
-    assert len(r["was"]) >= 5 and r["menu_cleared"]
+    admin.put("/api/settings", json={"ask_who": True})
+    admin.post("/api/guests", json={"name": "Sam"})
+    r = admin.post("/api/unload", json={}).json()
+    assert len(r["was"]) >= 5 and r["menu_cleared"] and r["guests_cleared"] == 1
     s = admin.get("/api/state").json()
-    assert s["drinks"] == [] and s["theme"] is None
+    assert s["drinks"] == [] and s["theme"] is None and s["settings"]["guests"] == []
     assert all(not x["ingredient"] for x in s["stations"].values())
+
+
+def test_unload_can_keep_menu_and_names(admin):
+    admin.post("/api/plan/apply", json={"theme": "margarita", "replace_menu": True})
+    admin.put("/api/settings", json={"ask_who": True})
+    admin.post("/api/guests", json={"name": "Sam"})
+    r = admin.post("/api/unload", json={"clear_menu": False, "clear_guests": False}).json()
+    assert not r["menu_cleared"] and r["guests_cleared"] == 0
+    s = admin.get("/api/state").json()
+    assert s["drinks"] and s["settings"]["guests"] == ["Sam"]
 
 
 def test_bar_settings(admin):
@@ -195,7 +207,7 @@ def test_names_are_off_by_default(client):
 
 
 def test_guest_names_are_shared_and_reset_by_admin(admin):
-    assert admin.put("/api/settings", json={"ask_who": True}).json() == {"unit": "oz", "ask_who": True}
+    assert admin.put("/api/settings", json={"ask_who": True}).json()["ask_who"] is True
     admin.cookies.clear()                                         # guests can add names
     admin.post("/api/guests", json={"name": "Sam"})
     admin.post("/api/guests", json={"name": "  Alex  "})
@@ -211,3 +223,30 @@ def test_settings_change_only_what_is_sent(admin):
     admin.put("/api/settings", json={"unit": "ml"})
     admin.put("/api/settings", json={"ask_who": True})
     assert admin.get("/api/state").json()["settings"]["unit"] == "ml"
+
+
+def test_fresh_install_needs_setup(client):
+    assert client.get("/api/state").json()["settings"]["setup_done"] is False
+
+
+def test_setup_can_be_finished_and_reopened(admin):
+    assert admin.put("/api/settings", json={"setup_done": True}).json()["setup_done"] is True
+    assert admin.get("/api/state").json()["settings"]["setup_done"] is True
+    admin.put("/api/settings", json={"setup_done": False})
+    assert admin.get("/api/state").json()["settings"]["setup_done"] is False
+
+
+def test_qr_code_for_a_link(client):
+    r = client.get("/api/qr.svg", params={"url": "http://192.168.1.20:8420/"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert b"<svg" in r.content
+
+
+def test_qr_code_only_makes_links(client):
+    assert client.get("/api/qr.svg", params={"url": "WIFI:S:home;P:secret;;"}).status_code == 422
+
+
+def test_guest_link_settings(admin):
+    r = admin.put("/api/settings", json={"guest_url": "http://bar.local:8420", "wifi_name": "Home"}).json()
+    assert r["guest_url"] == "http://bar.local:8420" and r["wifi_name"] == "Home"
+    assert admin.put("/api/settings", json={"guest_url": "javascript:alert(1)"}).status_code == 422

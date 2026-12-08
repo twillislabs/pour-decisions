@@ -19,6 +19,23 @@
   let lastJobKey = "";
   const mix = {}, multi = {}, pumpMl = {};
 
+  // ---------- appearance: dark by default, per screen ----------
+  const themePref = () => localStorage.getItem("pd.theme") || "dark";
+  const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  function setTheme(t) {
+    localStorage.setItem("pd.theme", t);
+    if (t === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    paintTheme();
+  }
+  function paintTheme() {
+    const dark = isDark();
+    $("#metaTheme").setAttribute("content", dark ? "#1d0f2e" : "#ffd23f");
+    $("#btnTheme").classList.toggle("is-dark", dark);
+    $("#btnTheme").setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+    $$("#themeSeg [data-themepick]").forEach((b) => b.classList.toggle("on", b.dataset.themepick === themePref()));
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTheme);
+
   // ---------- units: everything is stored and sent in ml; oz is display only ----------
   const OZ = 29.5735;
   // Each screen follows the bar's default (Maintenance → This bar) until someone taps the ml/oz switch on it.
@@ -96,6 +113,21 @@
   }
   let ac = null; // {input, box, items, idx}
   function acClose() { if (ac) { ac.box.remove(); ac.input.setAttribute("aria-expanded", "false"); ac = null; } }
+  // The list lives in the top layer (a popover), so a popup's scroll area can't clip it, and sits
+  // under the input, or above it when there isn't room below.
+  function acPlace() {
+    if (!ac) return;
+    const r = ac.input.getBoundingClientRect(), b = ac.box.style, gap = 6;
+    if (r.bottom < 0 || r.top > innerHeight) return acClose();
+    const below = innerHeight - r.bottom - gap - 8, above = r.top - gap - 8, up = below < 220 && above > below;
+    b.left = Math.max(8, Math.min(r.left, innerWidth - Math.max(r.width, 260) - 8)) + "px";
+    b.width = Math.max(r.width, 260) + "px";
+    b.maxHeight = Math.min(360, up ? above : below) + "px";
+    b.top = up ? "auto" : r.bottom + gap + "px";
+    b.bottom = up ? innerHeight - r.top + gap + "px" : "auto";
+  }
+  addEventListener("resize", acPlace);
+  document.addEventListener("scroll", acPlace, true);
   function acOpen(input) {
     const q = norm(input.value), forBottle = !!input.dataset.bottle;
     let items = acCandidates().map((c) => ({ c, s: acScore(c, q) })).filter((x) => x.s > 0 || !q);
@@ -107,7 +139,8 @@
       acClose();
       const box = document.createElement("div");
       box.className = "ac"; box.setAttribute("role", "listbox"); box.id = "ac-list";
-      input.parentElement.classList.add("ac-host"); input.insertAdjacentElement("afterend", box);
+      input.parentElement.classList.add("ac-host");
+      box.popover = "manual"; (input.closest("dialog") || document.body).append(box); box.showPopover?.();
       input.setAttribute("aria-controls", "ac-list"); input.setAttribute("aria-autocomplete", "list");
       ac = { input, box, items: [], idx: -1 };
     }
@@ -119,6 +152,7 @@
       const label = at >= 0 ? esc(c.name.slice(0, at)) + "<b>" + esc(c.name.slice(at, at + qq.length)) + "</b>" + esc(c.name.slice(at + qq.length)) : n;
       return `<div class="ac-opt" role="option" id="ac-${i}" data-i="${i}"><span class="sw" style="--lc:${ingColor(c.name)}"></span><span class="ac-name">${label}</span>${hint ? `<span class="ac-hint">${esc(hint)}</span>` : ""}</div>`;
     }).join("");
+    acPlace();
   }
   function acPick(i) {
     if (!ac || !ac.items[i]) return;
@@ -303,9 +337,10 @@
         if (!localStorage.getItem("pd.unit") && state.settings?.unit && state.settings.unit !== unit) setUnit(state.settings.unit, false);
         renderAll();
         if (state.admin && view === "library") refreshLibrary();
+        if (!suShown && needsSetup()) { suShown = true; openSetup(state.admin ? 1 : 0); } else renderSetup();
       }
       else if (!state) return;
-      else if (e.type === "status") { state.machine = e; renderLive(); }
+      else if (e.type === "status") { state.machine = e; renderLive(); if (SU[su] === "machine") renderSetup(); }
       else if (e.type === "log") { state.log.push(e); if (state.log.length > 200) state.log.shift(); renderLog(); }
     };
     me.onclose = () => { clearInterval(ping); if (sock === me) { setConn(false, "Server offline"); setTimeout(connect, 2000); } };
@@ -320,9 +355,10 @@
   function renderAll() {
     document.body.classList.toggle("is-admin", !!state.admin);
     $("#btnAdmin").classList.toggle("on", !!state.admin);
-    $("#btnAdminText").textContent = state.admin ? "Admin on" : "Admin";
+    $("#btnAdminText").textContent = "Settings";
+    $("#btnAdmin").setAttribute("aria-label", state.admin ? "Settings (signed in as admin)" : "Settings: set up the bar (needs the admin PIN)");
     if (!state.admin && ["bottles", "maint", "log"].includes(view)) show("drinks");
-    renderShelf(); renderWho(); renderDrinks(); renderLive(); renderLog();
+    renderShelf(); renderWho(); renderDrinks(); renderLive(); renderLog(); renderParty(); renderQr();
     const th = state.theme;
     $("#themePill").classList.toggle("hidden", !th);
     if (th) { $("#themePill").textContent = `Tonight: ${th.name}`; $("#themePill").style.setProperty("--c", th.color); }
@@ -410,16 +446,16 @@
       title: "The bar's getting ready",
       text: state.admin ? "There's nothing on the menu yet. Pick a party theme and the bar sets up the stations and menu for you, or add drinks from the library."
         : "There's nothing on the menu yet. Ask whoever runs the bar to load some drinks. Check back soon!",
-      actions: state.admin ? btn("themes", "Plan a party theme") + btn("library", "Browse the drink library") : "" };
+      actions: state.admin ? btn("themes", "Plan a party") + btn("library", "Browse the drink library") : "" };
     if (!loaded) return {
       title: "Nothing's loaded yet",
       text: state.admin ? "All six stations are empty, so no drinks can be poured. Fill the stations at the machine, then tell the bar what's in each one."
         : "The stations are empty right now, so there's nothing to pour. Ask whoever runs the bar to fill them up.",
-      actions: state.admin ? btn("themes", "Plan a party theme") + btn("stations", "Fill the stations") : "" };
+      actions: state.admin ? btn("themes", "Plan a party") + btn("stations", "Fill the stations") : "" };
     if (!ready) return {
       title: "None of these can be made right now",
       text: "What's loaded doesn't match any drink on the menu. You can still make something from what's there with Mix your own." + (state.admin ? " Or change the stations to suit the menu." : ""),
-      actions: btn("mix", "Mix your own") + (state.admin ? btn("themes", "Plan a party theme") : "") };
+      actions: btn("mix", "Mix your own") + (state.admin ? btn("themes", "Plan a party") : "") };
     return null;
   }
   function renderMenuNote() {
@@ -829,6 +865,166 @@
   $("#sugClear").onclick = () => { sugHave = []; sugRes = null; renderSuggest(); $("#sugInput").focus(); };
   $("#lpSuggest").onclick = () => openSuggest(false);
 
+
+  // ---------- first-run setup guide ----------
+  const SU = ["welcome", "pin", "machine", "stations", "prefs", "done"];
+  const SU_LABEL = { welcome: "Welcome", pin: "PIN", machine: "Machine", stations: "Stations", prefs: "Options", done: "Done" };
+  let su = 0, suShown = false, suMode = null, suTheme = null, suPlan = null, suScan = null, suScanning = false;
+  const needsSetup = () => state && !state.settings?.setup_done && (!state.admin_configured || state.admin);
+  function openSetup(step = 0) {
+    su = step; suMode = null; suTheme = null; suPlan = null; suScan = null;
+    if (!$("#setupDlg").open) $("#setupDlg").showModal();
+    renderSetup();
+  }
+  async function finishSetup() {
+    if (state.admin) await act(() => api("PUT", "/api/settings", { setup_done: true }));
+    $("#setupDlg").close(); show("drinks");
+  }
+  function suCanNext() {
+    const k = SU[su];
+    if (k === "pin") return !!state.admin;
+    return true;
+  }
+  function renderSetup() {
+    if (!$("#setupDlg").open || !state) return;
+    const k = SU[su], mm = m();
+    $("#suSteps").innerHTML = SU.map((x, i) => `<li class="${i < su ? "done" : i === su ? "on" : ""}"><i>${i < su ? "✓" : i + 1}</i><span>${SU_LABEL[x]}</span></li>`).join("");
+    $("#suBack").classList.toggle("hidden", su === 0 || k === "done");
+    $("#suSkip").classList.toggle("hidden", k === "done" || (k !== "welcome" && !state.admin));
+    $("#suNext").textContent = k === "welcome" ? "Let's go" : k === "done" ? "Start pouring" : k === "machine" && !mm.connected ? "Skip for now" : "Next";
+    $("#suNext").disabled = !suCanNext();
+    const loaded = STATIONS.filter((s) => state.stations[s]?.ingredient);
+    let h = "";
+    if (k === "welcome") h = `<div class="su-hero"><svg viewBox="0 0 80 80" aria-hidden="true"><path d="M16 14h48l-6 52a6 6 0 0 1-6 5H28a6 6 0 0 1-6-5z" fill="var(--sun)" stroke="var(--ink)" stroke-width="4" stroke-linejoin="round"/><path d="M19 38h42" stroke="var(--ink)" stroke-width="4"/><circle cx="60" cy="14" r="9" fill="var(--lime)" stroke="var(--ink)" stroke-width="4"/></svg></div>
+      <h2 id="suTitle">Welcome to Pour Decisions</h2>
+      <p class="su-lead">Let's get your bar ready. It takes about five minutes, and you can change everything later.</p>
+      <ul class="su-list"><li><b>Choose an admin PIN</b> so only you can change the bar.</li><li><b>Connect your Barsys 360</b> over Bluetooth.</li><li><b>Fill the stations</b>: pick a party theme and the bar works out what goes where.</li><li><b>Pick a few options</b>, then start pouring.</li></ul>`;
+    else if (k === "pin") h = `<h2 id="suTitle">Choose an admin PIN</h2>
+      <p class="su-lead">Guests can order drinks without it. The PIN unlocks the stations, recipes and maintenance.</p>
+      ${state.admin ? `<p class="su-ok">✓ You're signed in as admin.</p>`
+        : state.admin_configured ? `<p>A PIN is already set${state.pin_from_env ? " in the server settings" : ""}. Sign in with it to carry on.</p><button type="button" class="btn go" data-su="login">Sign in</button>`
+        : `<button type="button" class="btn go" data-su="setpin">Choose a PIN</button><p class="sub">4 to 8 digits. You'll type it twice.</p>`}`;
+    else if (k === "machine") h = `<h2 id="suTitle">Connect your Barsys 360</h2>
+      <ol class="su-list num"><li>Plug the Barsys in and switch it on.</li><li>Close the Barsys app on any phone: the machine only talks to one thing at a time.</li><li>Keep it within about 10 m of this server.</li></ol>
+      <div class="machine-box"><div class="mb-dot ${mm.connected ? "on" : ""}"></div><div class="mb-text"><b>${mm.connected ? `Connected to ${esc(mm.name || "your Barsys")}` : "Looking for your Barsys…"}</b>
+        <span>${mm.connected ? "All set. It reconnects by itself if it's switched off and on." : "This usually takes a few seconds once it's on."}</span></div>
+        ${mm.connected ? "" : `<div class="mb-actions"><button type="button" class="btn quiet small" data-su="scan" ${suScanning ? "disabled" : ""}>${suScanning ? "Searching…" : "Search for machines"}</button></div>`}</div>
+      ${suScan ? (suScan.length ? `<div class="scan-list">${suScan.map((x) => `<div class="scan-row"><div class="grow"><b>${esc(x.name)}</b><span><code>${esc(x.address)}</code></span></div>${x.connected ? `<span class="pill-ok">In use</span>` : `<button type="button" class="btn go small" data-su="use" data-addr="${esc(x.address)}" data-name="${esc(x.name)}">Use this one</button>`}</div>`).join("")}</div>`
+        : `<p class="sub">No Barsys found yet. Check it's on and the phone app is closed, then search again.</p>`) : ""}
+      ${mm.connected ? "" : `<p class="sub">No machine handy? Skip this step. The bar keeps looking in the background.</p>`}`;
+    else if (k === "stations") {
+      h = `<h2 id="suTitle">Fill the stations</h2><p class="su-lead">The Barsys has six stations, A to F. How would you like to start?</p>`;
+      if (!suMode) h += `<div class="add-choices">
+          <button type="button" class="add-choice" data-su="mode" data-mode="theme" style="--c:var(--pink)"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 40 18 10l20 20z" fill="#ff4f8b" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/><circle cx="34" cy="12" r="3.5" fill="#3ec1ff"/><circle cx="40" cy="22" r="3" fill="#ffd23f"/></svg><b>Pick a party theme</b><span>The bar picks six ingredients and builds the menu. Recommended.</span></button>
+          <button type="button" class="add-choice" data-su="mode" data-mode="manual" style="--c:var(--sky)"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="12" y="6" width="24" height="36" rx="5" fill="#fff" stroke="#2a1240" stroke-width="3"/><path d="M12 26h24" stroke="#2a1240" stroke-width="3"/></svg><b>They're already filled</b><span>Tell the bar what's in each one, and it finds the drinks.</span></button>
+        </div>`;
+      else if (suMode === "theme") {
+        if (!lib) { loadLibrary().then(renderSetup); h += `<p class="sub">Loading themes…</p>`; }
+        else if (!suPlan) h += `<div class="theme-grid su-themes">${lib.themes.map((t) => `<button type="button" class="theme-card ${t.id === suTheme ? "on" : ""}" data-su="theme" data-tid="${esc(t.id)}" style="--c:${esc(t.color)}"><b>${esc(t.name)}</b><span>${esc(t.tagline || "")}</span><em>${t.drinks.length} drinks</em></button>`).join("")}</div>
+          <p class="sub"><button type="button" class="linkish" data-su="mode" data-mode="">Back to the choices</button></p>`;
+        else h += `<p class="su-ok">✓ ${esc(suPlan.name)} is loaded: ${suPlan.added.length} drinks on the menu.</p>
+          <p>Now fill the stations at the machine. Pour each one in through its slot on top with a funnel:</p>
+          <ol class="todo">${STATIONS.filter((s) => state.stations[s]?.ingredient).map((s) => `<li><b>Station ${s}:</b> ${esc(state.stations[s].ingredient)}</li>`).join("")}</ol>
+          <p class="sub"><button type="button" class="linkish" data-help="h-fill">How to fill a station</button></p>`;
+      } else {
+        h += `<div class="su-stations">${STATIONS.map((s) => `<label class="su-st"><span class="tag">${s}</span><input data-ac data-su-st="${s}" value="${esc(state.stations[s]?.ingredient || "")}" placeholder="Empty" autocomplete="off" autocapitalize="words" role="combobox" aria-expanded="false" aria-label="Station ${s}"></label>`).join("")}</div>
+          <p class="sub">Start typing and pick from the list, so names match the recipes.</p>
+          <button type="button" class="btn go" data-su="fillmenu" ${loaded.length ? "" : "disabled"}>Put every drink these make on the menu</button>
+          <p class="sub"><button type="button" class="linkish" data-su="mode" data-mode="">Back to the choices</button></p>`;
+      }
+    } else if (k === "prefs") h = `<h2 id="suTitle">A few options</h2>
+      <div class="su-pref"><div><b>Units</b><span>How amounts are shown. Each screen can still switch.</span></div>
+        <div class="seg two tiny-seg"><button type="button" data-barunit="oz" class="${(state.settings.unit || "oz") === "oz" ? "on" : ""}">oz</button><button type="button" data-barunit="ml" class="${state.settings.unit === "ml" ? "on" : ""}">ml</button></div></div>
+      <div class="su-pref"><div><b>Guest names</b><span>Ask who each drink is for, so people know whose drink is in the cup. Handy at parties.</span></div>
+        <label class="switch"><input type="checkbox" data-su="askwho" ${state.settings.ask_who ? "checked" : ""}><span>${state.settings.ask_who ? "On" : "Off"}</span></label></div>
+      <div class="su-pref"><div><b>Appearance</b><span>For this screen.</span></div>
+        <div class="seg two tiny-seg"><button type="button" data-themepick="dark" class="${isDark() ? "on" : ""}">Dark</button><button type="button" data-themepick="light" class="${isDark() ? "" : "on"}">Light</button></div></div>`;
+    else if (k === "done") h = `<div class="su-hero">${$(".mark")?.outerHTML || ""}</div>
+      <h2 id="suTitle">Your bar is open</h2>
+      <p class="su-lead">${state.drinks.length ? `${state.drinks.length} drinks are on the menu.` : "Add drinks any time with New drink on the menu."}</p>
+      <ul class="su-list"><li><b>Wall tablet or touchscreen?</b> Open <code>${esc(location.origin)}/?kiosk=1</code> on it once. It stays awake and goes back to the menu when nobody's using it.</li>
+        <li><b>Guests</b> just open <code>${esc(location.origin)}</code> on their phone.</li>
+        <li><b>Stuck?</b> The <b>How to</b> page covers filling, cleaning and everything else.</li></ul>`;
+    $("#suBody").innerHTML = h;
+  }
+  $("#suNext").onclick = () => { if (SU[su] === "done") return finishSetup(); su = Math.min(su + 1, SU.length - 1); suMode = null; renderSetup(); };
+  $("#suBack").onclick = () => { su = Math.max(su - 1, 0); suMode = null; renderSetup(); };
+  $("#suLater").onclick = () => { $("#setupDlg").close(); toast("Setup paused. It picks up next time an admin opens the bar."); };
+  $("#suSkip").onclick = async () => {
+    if (!state.admin) { $("#setupDlg").close(); return; }
+    if (!(await ask({ title: "Skip the setup guide?", text: "You can run it again from Maintenance.", ok: "Skip it" }))) return;
+    finishSetup();
+  };
+  $("#btnSetup").onclick = () => openSetup(0);
+
+  // ---------- guest QR code ----------
+  const LOCAL = /^(localhost|127\.|0\.0\.0\.0|\[?::1\]?)/i;
+  const guestUrl = () => ($("#qrUrl").value.trim() || state?.settings?.guest_url || location.origin).replace(/\/+$/, "") + "/";
+  const qrSrc = (u) => "/api/qr.svg?url=" + encodeURIComponent(u);
+  function renderQr() {
+    if (!state?.admin) return;
+    if (document.activeElement !== $("#qrUrl")) $("#qrUrl").value = state.settings?.guest_url || location.origin;
+    if (document.activeElement !== $("#qrWifi")) $("#qrWifi").value = state.settings?.wifi_name || "";
+    paintQr();
+  }
+  function paintQr() {
+    const u = guestUrl();
+    let host = ""; try { host = new URL(u).hostname; } catch { /* half-typed */ }
+    $("#qrWarn").classList.toggle("hidden", !LOCAL.test(host));
+    if (/^https?:\/\/\S{3,}/.test(u) && $("#qrPreview").dataset.u !== u) { $("#qrPreview").src = qrSrc(u); $("#qrPreview").dataset.u = u; }
+  }
+  $("#qrUrl").addEventListener("input", paintQr);
+  $("#qrUrl").addEventListener("change", () => {
+    const v = $("#qrUrl").value.trim().replace(/\/+$/, "");
+    if (v && !/^https?:\/\/\S+$/.test(v)) return toast("Start the address with http:// or https://", true);
+    act(() => api("PUT", "/api/settings", { guest_url: v === location.origin ? "" : v }));
+  });
+  $("#qrWifi").addEventListener("change", () => act(() => api("PUT", "/api/settings", { wifi_name: $("#qrWifi").value.trim() })));
+  $("#btnQrTest").onclick = () => window.open(guestUrl(), "_blank", "noopener");
+  $("#btnQrPrint").onclick = () => {
+    const u = guestUrl(), wifi = $("#qrWifi").value.trim();
+    let host = ""; try { host = new URL(u).hostname; } catch { return toast("That address doesn't look right", true); }
+    if (LOCAL.test(host)) return toast("Use the server's network address first, so phones can reach it", true);
+    $("#qsUrl").textContent = u.replace(/^https?:\/\//, "").replace(/\/$/, "");
+    $("#qsWifi").textContent = wifi ? `Join the Wi-Fi: ${wifi}` : "";
+    $("#qsWifi").classList.toggle("hidden", !wifi);
+    const img = $("#qsImg");
+    img.onload = () => { img.onload = null; window.print(); };
+    img.src = qrSrc(u);
+    if (img.complete && img.naturalWidth) { img.onload = null; window.print(); }
+  };
+  $("#btnOpenLog").onclick = () => show("log");
+  $("#setupDlg").addEventListener("cancel", (e) => e.preventDefault());   // Esc shouldn't lose your place
+  $("#suBody").addEventListener("change", (e) => {
+    const s = e.target.dataset.suSt;
+    if (s) act(() => api("PUT", `/api/stations/${s}`, { ingredient: e.target.value }), `Station ${s} saved`);
+    if (e.target.dataset.su === "askwho") act(() => api("PUT", "/api/settings", { ask_who: e.target.checked }));
+  });
+  $("#suBody").addEventListener("click", async (e) => {
+    const t = e.target.closest("[data-su]"); if (!t) return;
+    const a = t.dataset.su;
+    if (a === "setpin") openPin("setup");
+    else if (a === "login") openPin("login");
+    else if (a === "mode") { suMode = t.dataset.mode || null; suPlan = null; renderSetup(); }
+    else if (a === "scan") {
+      suScanning = true; renderSetup();
+      try { suScan = (await api("POST", "/api/machine/scan")).machines; } catch (err) { toast(err.message, true); }
+      suScanning = false; renderSetup();
+    } else if (a === "use") act(async () => { await api("POST", "/api/machine/use", { address: t.dataset.addr, name: t.dataset.name }); suScan = null; renderSetup(); }, "Connecting…");
+    else if (a === "theme") {
+      const th = lib.themes.find((x) => x.id === t.dataset.tid);
+      const r = await act(() => api("POST", "/api/plan/apply", { theme: th.id, replace_menu: true }), `${th.name} loaded`);
+      if (r) { suPlan = { name: th.name, added: r.added }; renderSetup(); }
+    } else if (a === "fillmenu") {
+      const r = await act(async () => {
+        const sg = await api("GET", "/api/suggest?allow_missing=0");
+        const ids = sg.ready.filter((x) => !x.on_menu).map((x) => x.id);
+        return ids.length ? api("POST", "/api/menu", { ids }) : { added: [] };
+      });
+      if (r) toast(r.added.length ? `${r.added.length} drinks added to the menu` : "Nothing new these can make yet. Try adding a mixer.");
+    }
+  });
+
   // ---------- party planner (admin) ----------
   let plan = null, planTheme = null, planIds = null, planBusy = false, menuMode = "replace";
   function renderThemes() {
@@ -1083,13 +1279,15 @@
 
   // ---------- views ----------
   function show(v) {
-    if (v === "bottles" && state?.admin) { if (!lib) loadLibrary().then(renderThemes); else renderThemes(); }
+    if (v === "bottles" && state?.admin) { if (!lib) loadLibrary().then(() => { renderThemes(); renderParty(); }); else renderThemes(); }
     if (v === "library" && state?.admin) { if (lib) renderLibPage(); refreshLibrary(); }
+    const again = view === v;   // tapping the tab you're on goes back to the top
     view = v;
     $$(".view").forEach((s) => s.classList.toggle("on", s.id === "view-" + v));
+    $("#view-" + v)?.scrollTo({ top: 0, behavior: again ? "smooth" : "instant" });
     $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
     if (v === "log") { const el = $("#log"); el.scrollTop = el.scrollHeight; }
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: again ? "smooth" : "instant" });
     if (v === "drinks" && state && paged()) requestAnimationFrame(renderDrinks);
     if (v === "maint" && state?.admin) loadKeys();
   }
@@ -1117,7 +1315,7 @@
       clearTimeout(idle);
       idle = setTimeout(() => {
         if (state && BUSY.includes(m().phase)) return resetIdle();
-        $$("dialog[open]").forEach((d) => d.close()); page = 0; picked = ""; renderWho(); show("drinks");
+        $$("dialog[open]:not(#setupDlg)").forEach((d) => d.close()); page = 0; picked = ""; renderWho(); show("drinks");
       }, 90000);
     };
     ["pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, resetIdle, { passive: true }));
@@ -1128,11 +1326,36 @@
   // ---------- events ----------
   $("#nav").onclick = (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.view); };
   $("#btnAdmin").onclick = () => {
-    if (state?.admin) return show("maint");
+    if (state?.admin) return toggleAdminMenu();
     openPin(state && !state.admin_configured ? "setup" : "login");
   };
+  // Signed in, the gear opens a short menu: settings, the party page, the setup guide and Sign out.
+  function toggleAdminMenu() {
+    const m = $("#adminMenu");
+    if (m.matches(":popover-open")) return m.hidePopover();
+    const r = $("#btnAdmin").getBoundingClientRect();
+    m.style.top = r.bottom + 8 + "px";
+    m.style.right = Math.max(8, innerWidth - r.right) + "px";
+    m.showPopover();
+    $("#btnAdmin").setAttribute("aria-expanded", "true");
+    m.querySelector("button").focus();
+  }
+  $("#adminMenu").addEventListener("toggle", (e) => { if (e.newState === "closed") $("#btnAdmin").setAttribute("aria-expanded", "false"); });
+  document.addEventListener("pointerdown", (e) => {
+    const m = $("#adminMenu");
+    if (m.matches(":popover-open") && !m.contains(e.target) && !$("#btnAdmin").contains(e.target)) m.hidePopover();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#adminMenu").matches(":popover-open")) { $("#adminMenu").hidePopover(); $("#btnAdmin").focus(); } });
+  $("#adminMenu").onclick = (e) => {
+    const a = e.target.closest("[data-am]")?.dataset.am; if (!a) return;
+    $("#adminMenu").hidePopover();
+    if (a === "logout") signOut();
+    else if (a === "setup") openSetup(0);
+    else show(a);
+  };
+  async function signOut() { await act(() => api("POST", "/api/admin/logout"), "Signed out. Guests see just the menu now."); show("drinks"); reconnect(); }
   $$("dialog [data-close]").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
-  $$("dialog").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
+  $$("dialog:not(#setupDlg)").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
   $("#drinkDlg").addEventListener("close", () => (openDrink = null));
 
   document.addEventListener("click", (e) => {
@@ -1163,6 +1386,7 @@
     else if (t.dataset.tadd) { tIds.push(t.dataset.tadd); renderThemeEditor(); }
     else if (t.dataset.tdrop !== undefined) { tIds.splice(+t.dataset.tdrop, 1); renderThemeEditor(); }
     else if (t.dataset.tup !== undefined) { const n = +t.dataset.tup; [tIds[n - 1], tIds[n]] = [tIds[n], tIds[n - 1]]; renderThemeEditor(); }
+    else if (t.dataset.themepick) setTheme(t.dataset.themepick);
     else if (t.dataset.barunit) act(() => api("PUT", "/api/settings", { unit: t.dataset.barunit }), `Bar default: ${t.dataset.barunit}`);
     else if (t.dataset.who !== undefined && t.classList.contains("who-chip")) setWho(t.dataset.who === who() ? "" : t.dataset.who);
     else if (t.id === "whoAdd") {
@@ -1282,7 +1506,7 @@
   $("#wakeToggle").onchange = (e) => { localStorage.setItem("barsys.wake", e.target.checked ? "1" : "0"); applyWake(); };
   $("#btnFull").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
   $("#btnChangePin").onclick = () => openPin("change");
-  $("#btnLogout").onclick = async () => { await act(() => api("POST", "/api/admin/logout"), "Signed out"); show("drinks"); reconnect(); };
+  $("#btnLogout").onclick = signOut;
 
   function eLibNote() {
     const lib_ = $("#eLib").checked, menu = editingId ? editPrev?.on_menu : $("#eMenu").checked;
@@ -1319,6 +1543,8 @@
   };
 
   $("#btnUnit").onclick = () => setUnit(unit === "ml" ? "oz" : "ml");
+  $("#btnTheme").onclick = () => setTheme(isDark() ? "light" : "dark");
+  paintTheme();
   $("#btnLibrary").onclick = async () => { await loadLibrary(); if (lib) { if (!lib.drinks.some((d) => !d.missing.length)) libFilter = "all"; renderLibrary(); $("#libDlg").showModal(); } };
   $("#askWho").onchange = (e) => act(() => api("PUT", "/api/settings", { ask_who: e.target.checked }), e.target.checked ? "Names turned on" : "Names turned off");
   $("#btnNewParty").onclick = async () => {
@@ -1326,11 +1552,27 @@
     if (!(await ask({ title: "Start a new party?", text: `Clears all ${g} guest name${g === 1 ? "" : "s"} from every screen. Drinks, stations and the menu stay as they are.`, ok: "Clear the names" }))) return;
     act(() => api("DELETE", "/api/guests"), "Names cleared. Ready for a new party!");
   };
-  $("#btnUnload").onclick = async () => {
+  // ---------- party card: what's on tonight, plan one, end one ----------
+  function renderParty() {
+    const el = $("#partyCard"); if (!el || !state) return;
+    const th = state.theme;
+    const loaded = STATIONS.filter((s) => state.stations[s]?.ingredient).length;
+    const guests = (state.settings?.guests || []).length;
+    const on = !!(state.drinks.length || loaded || guests);
+    const bits = [`${state.drinks.length} drink${state.drinks.length === 1 ? "" : "s"} on the menu`, `${loaded} of 6 stations filled`];
+    if (guests) bits.push(`${guests} guest name${guests === 1 ? "" : "s"}`);
+    el.classList.toggle("hidden", !on);
+    if (!on) return;
+    el.style.setProperty("--c", th?.color || "var(--sun)");
+    el.innerHTML = `<span class="pc-dot"></span><p><b>Tonight: ${esc(th?.name || "your own mix")}</b> · ${bits.join(" · ")}</p>
+      <button type="button" class="btn danger-quiet small" data-party="end">End the party</button>`;
+  }
+  async function endParty() {
     const loaded = STATIONS.filter((s) => state.stations[s]?.ingredient);
-    if (!(await ask({ title: "Unload everything?", danger: true, ok: "Unload everything",
-      text: `All six stations are marked empty${loaded.length ? ` (${loaded.length} have something in them now)` : ""}, the theme ends, and every drink comes off the menu. Your own recipes are kept in the drink library. You'll still need to drain the stations at the machine.` }))) return;
-    const r = await act(() => api("POST", "/api/unload", { clear_menu: true }), "Everything unloaded");
+    const guests = (state.settings?.guests || []).length;
+    if (!(await ask({ title: "End the party?", danger: true, ok: "End the party",
+      text: `Every drink comes off the menu, all six stations are marked empty${loaded.length ? ` (${loaded.length} have something in them)` : ""}${guests ? ` and ${guests} guest name${guests === 1 ? " is" : "s are"} cleared` : ""}. Your recipes and themes are kept. Afterwards you'll drain and clean the stations at the machine.` }))) return;
+    const r = await act(() => api("POST", "/api/unload", { clear_menu: true, clear_guests: true }), "Party's over. Thanks for coming!");
     if (!r) return;
     page = 0;
     const was = Object.entries(r.was);
@@ -1339,7 +1581,12 @@
       <ol class="todo">${was.map(([s, ing]) => `<li><b>Station ${s}</b> had ${esc(ing)} <button type="button" class="btn quiet small" data-drain="${s}">Drain ${s}</button></li>`).join("")}</ol>`
       : `<h3>All clear</h3><p class="sub">Nothing was loaded, so there's nothing to drain.</p>`;
     $("#unloadTodo").classList.remove("hidden");
-  };
+    show("bottles");
+  }
+  $("#partyCard").addEventListener("click", (e) => {
+    const a = e.target.closest("[data-party]")?.dataset.party;
+    if (a === "end") endParty();
+  });
   $("#btnClearMenu").onclick = async () => {
     if (!(await ask({ title: "Clear the whole menu?", text: "Every drink comes off the main screen. Built-in drinks can be added back from the library, and your own recipes are kept under Your recipes.", ok: "Clear the menu", danger: true }))) return;
     act(async () => { const r = await api("POST", "/api/menu/clear"); page = 0; return r; }, "Menu cleared");

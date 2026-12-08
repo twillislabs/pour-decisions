@@ -39,6 +39,12 @@ mixer cup on the tray, and the machine does the rest.
   plus your own. Edited a built-in? One tap puts the original back.
 - **"What can I make with…"** List what's in the cupboard and it shows every drink those make, the
   ones you're one bottle short of, and which single extra ingredient would unlock the most.
+- **Dark by default.** Easy on the eyes in a dim room. Any screen can flip to light with the sun/moon
+  button, or follow the device.
+- **Set up in five minutes.** On first run a guide asks for an admin PIN, finds the machine,
+  and fills the stations from a party theme. Run it again any time from Maintenance.
+- **A QR code for guests.** Print a sign from Maintenance; anyone on the same Wi-Fi scans it and
+  lands on the menu.
 - **Kiosk mode.** No scrolling, swipe between pages, the screen stays awake, and it wanders back to
   the menu when nobody's touching it. Made for a wall tablet or a Raspberry Pi with a touchscreen.
 - **Admin behind a PIN.** Stations, recipes, maintenance (run pumps, drain, calibrate, raw
@@ -54,6 +60,14 @@ mixer cup on the tray, and the machine does the rest.
   <tr>
     <td align="center">Every drink knows its by-hand steps</td>
     <td align="center">The planner picks six stations for a theme</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/pouring.png" alt="A drink being poured"></td>
+    <td><img src="docs/screenshots/setup.png" alt="The setup guide connecting the machine"></td>
+  </tr>
+  <tr>
+    <td align="center">The glass fills as each pump runs</td>
+    <td align="center">A setup guide walks you through the first run</td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/screenshots/library.png" alt="The library page"></td>
@@ -108,7 +122,7 @@ All optional. Put them in `.env` (see `.env.example`).
 | `BARSYS_MAX_STATION_ML` | `200` | Most any one station may pour into a drink. |
 | `BARSYS_STATION_CAPACITY_ML` | `750` | A full station; the largest single maintenance run (used by **Drain**). |
 | `BARSYS_SECURE_COOKIE` | `0` | Set to `1` when served over HTTPS. |
-| `BARSYS_BLE` | `1` | `0` runs without Bluetooth, for development and CI. |
+| `BARSYS_BLE` | `1` | `0` runs without Bluetooth, for development and CI. `mock` adds a pretend machine that shows as connected and plays pours out on a timer, for demos and screenshots. |
 
 For a kiosk, open `http://<host>:8420/?kiosk=1` once on that device. On a Pi:
 `chromium --kiosk --noerrdialogs http://localhost:8420/?kiosk=1`.
@@ -211,6 +225,7 @@ Ask for a large MTU (the app asks for 517); a pour frame is over 30 bytes.
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 BARSYS_BLE=0 .venv/bin/uvicorn app:app --reload --port 8420   # no machine needed
+BARSYS_BLE=mock .venv/bin/uvicorn app:app --reload --port 8420  # a pretend machine you can "pour" from
 .venv/bin/ruff check .
 .venv/bin/pytest
 ```

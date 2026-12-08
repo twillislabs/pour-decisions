@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import re
@@ -15,6 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, S
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+import segno
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
@@ -39,18 +41,27 @@ SECURE_COOKIE = os.getenv("BARSYS_SECURE_COOKIE", "0") == "1"   # set to 1 when 
 
 db = Database(DATA_DIR / "pour-decisions.db")
 db.seed_builtins()                 # new built-in recipes/themes from library.py, once each
-if db.import_json(DATA_DIR):       # first run after the JSON-file versions
+_imported = db.import_json(DATA_DIR)   # first run after the JSON-file versions
+if _imported:
     logging.getLogger("barsys").info("Imported barsys.json/admin.json into the database")
 auth = Auth(db, ADMIN_PIN)
+if db.get("setup_done") is None:   # a bar that was already in use doesn't need the first-run guide
+    db.set("setup_done", bool(_imported or db.get("auth.pin_hash") or db.menu()
+                              or any(st["ingredient"] for st in db.stations().values())))
 
 
 def _remember_machine(rec: dict | None) -> None:
     db.set("machine", rec)
 
 
-machine = BarsysClient(address=(os.getenv("BARSYS_ADDRESS") or "").upper() or None,
-                       name_prefix=os.getenv("BARSYS_NAME_PREFIX", "BARSYS"),
-                       remembered=db.get("machine"), on_remember=_remember_machine)
+BLE_MODE = os.getenv("BARSYS_BLE", "1").lower()   # 1 = real machine, 0 = none, mock = demo machine
+if BLE_MODE == "mock":
+    from barsys.mock import MockBarsysClient
+    machine: BarsysClient = MockBarsysClient()
+else:
+    machine = BarsysClient(address=(os.getenv("BARSYS_ADDRESS") or "").upper() or None,
+                           name_prefix=os.getenv("BARSYS_NAME_PREFIX", "BARSYS"),
+                           remembered=db.get("machine"), on_remember=_remember_machine)
 sockets: dict[WebSocket, bool] = {}   # websocket -> is admin
 
 
@@ -68,7 +79,7 @@ async def broadcast(evt: dict) -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     machine.subscribe(broadcast)
-    if os.getenv("BARSYS_BLE", "1") != "0":   # 0 = no Bluetooth (tests, CI, UI work without a machine)
+    if BLE_MODE != "0":   # 0 = no Bluetooth (tests, CI, UI work without a machine)
         machine.start()
     async with mcp_server.session_manager.run():
         yield
@@ -268,7 +279,8 @@ def full_state(admin: bool) -> dict:
     out = {"theme": {"id": th["id"], "name": th["name"], "color": th["color"]} if th else None,
            "machine": machine.state(), "stations": stations, "drinks": drinks,
            "settings": {"unit": db.get("unit", "oz"), "ask_who": db.get("ask_who", False),
-                        "guests": db.get("guests", [])},
+                        "guests": db.get("guests", []), "setup_done": db.get("setup_done", False),
+                        "guest_url": db.get("guest_url", ""), "wifi_name": db.get("wifi_name", "")},
            "limits": {"drink_ml": MAX_DRINK_ML, "station_ml": MAX_STATION_ML, "capacity_ml": STATION_CAPACITY_ML},
            "admin": admin, "admin_configured": auth.configured, "pin_from_env": auth.pin_from_env}
     if admin:
@@ -435,13 +447,14 @@ async def set_station_api(letter: str, body: StationUpdate):
 
 class Unload(BaseModel):
     clear_menu: bool = Field(True, description="Also take every drink off the menu (recipes stay in the library)")
+    clear_guests: bool = Field(True, description="Also clear tonight's guest names")
 
 
-@app.post("/api/unload", dependencies=ADMIN, tags=["stations"], summary="Unload everything: clear all stations")
+@app.post("/api/unload", dependencies=ADMIN, tags=["stations"], summary="End the party: clear the stations, menu and names")
 async def unload_all(body: Unload = Unload()):
-    """Marks all six stations empty, ends the theme, and (by default) clears the menu.
-    Returns what was in each station so someone can drain them at the machine."""
-    out = {"was": {}, "menu_cleared": False}
+    """Marks all six stations empty, ends the theme, and (by default) clears the menu and guest
+    names. Returns what was in each station so someone can drain them at the machine."""
+    out = {"was": {}, "menu_cleared": False, "guests_cleared": 0}
     with db.tx():
         for s, st in db.stations().items():
             if st["ingredient"]:
@@ -451,6 +464,9 @@ async def unload_all(body: Unload = Unload()):
         if body.clear_menu:
             db.clear_menu()
             out["menu_cleared"] = True
+        if body.clear_guests:
+            out["guests_cleared"] = len(db.get("guests", []))
+            db.set("guests", None)
     await push_state()
     return out
 
@@ -751,10 +767,26 @@ async def plan_apply(body: PlanRequest):
 class BarSettings(BaseModel):
     unit: str | None = Field(None, pattern="^(ml|oz)$", description="Default units for screens that haven't picked their own")
     ask_who: bool | None = Field(None, description="Show 'Pouring for' so each drink can carry a guest's name")
+    setup_done: bool | None = Field(None, description="False shows the first-run setup guide to admins again")
+    guest_url: str | None = Field(None, max_length=200, pattern=r"^(https?://\S+)?$",
+                                  description="The address guests open, used for the printable QR code")
+    wifi_name: str | None = Field(None, max_length=60, description="Wi-Fi name printed under the QR code")
 
 
 def _settings() -> dict:
-    return {"unit": db.get("unit", "oz"), "ask_who": db.get("ask_who", False)}
+    return {"unit": db.get("unit", "oz"), "ask_who": db.get("ask_who", False), "setup_done": db.get("setup_done", False),
+            "guest_url": db.get("guest_url", ""), "wifi_name": db.get("wifi_name", "")}
+
+
+@app.get("/api/qr.svg", tags=["guest"], summary="A QR code for a link, as SVG",
+         response_class=Response, responses={200: {"content": {"image/svg+xml": {}}}})
+def qr_svg(url: str = Query(min_length=8, max_length=200, pattern=r"^https?://\S+$")):
+    """Used for the printable sign that takes guests to the menu. Links only, so it can't be
+    used to make codes for arbitrary text."""
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=10, border=4, dark="#1d0f2e", xmldecl=False,
+                                    svgns=True, title="Scan for the drinks menu")
+    return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "max-age=3600"})
 
 
 @app.put("/api/settings", dependencies=ADMIN, tags=["admin"], summary="Change bar-wide settings")
@@ -1102,10 +1134,11 @@ async def clear_menu_tool() -> dict:
 
 
 @mcp_server.tool(name="unload_all", annotations=DESTRUCT)
-async def unload_all_tool(clear_menu: bool = True) -> dict:
-    """Unload everything: mark all six stations empty, end the theme and (by default) clear the menu.
-    A person must then drain each station that had something in it (run_pump with up to 750 ml into a jug)."""
-    r = await _call(unload_all(Unload(clear_menu=clear_menu)))
+async def unload_all_tool(clear_menu: bool = True, clear_guests: bool = True) -> dict:
+    """End the party: mark all six stations empty, end the theme and (by default) clear the menu and
+    guest names. A person must then drain each station that had something in it (run_pump with up to
+    750 ml into a jug)."""
+    r = await _call(unload_all(Unload(clear_menu=clear_menu, clear_guests=clear_guests)))
     todo = [f"Station {s}: drain the {ing} into a jug, then clean it" for s, ing in r["was"].items()]
     return {**r, "to_do_at_the_machine": todo}
 
