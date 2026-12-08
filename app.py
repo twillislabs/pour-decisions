@@ -267,7 +267,8 @@ def full_state(admin: bool) -> dict:
     th = next((t for t in db.themes() if t["id"] == db.get("theme")), None)
     out = {"theme": {"id": th["id"], "name": th["name"], "color": th["color"]} if th else None,
            "machine": machine.state(), "stations": stations, "drinks": drinks,
-           "settings": {"unit": db.get("unit", "oz")},
+           "settings": {"unit": db.get("unit", "oz"), "ask_who": db.get("ask_who", False),
+                        "guests": db.get("guests", [])},
            "limits": {"drink_ml": MAX_DRINK_ML, "station_ml": MAX_STATION_ML, "capacity_ml": STATION_CAPACITY_ML},
            "admin": admin, "admin_configured": auth.configured, "pin_from_env": auth.pin_from_env}
     if admin:
@@ -748,14 +749,59 @@ async def plan_apply(body: PlanRequest):
 
 # ---- bar-wide settings and backup ----------------------------------------------------------------
 class BarSettings(BaseModel):
-    unit: str = Field("oz", pattern="^(ml|oz)$", description="Default units for screens that haven't picked their own")
+    unit: str | None = Field(None, pattern="^(ml|oz)$", description="Default units for screens that haven't picked their own")
+    ask_who: bool | None = Field(None, description="Show 'Pouring for' so each drink can carry a guest's name")
+
+
+def _settings() -> dict:
+    return {"unit": db.get("unit", "oz"), "ask_who": db.get("ask_who", False)}
 
 
 @app.put("/api/settings", dependencies=ADMIN, tags=["admin"], summary="Change bar-wide settings")
 async def put_settings(body: BarSettings):
-    db.set("unit", body.unit)
+    """Only the fields you send change."""
+    with db.tx():
+        for k, v in body.model_dump(exclude_none=True).items():
+            db.set(k, v)
     await push_state()
-    return body
+    return _settings()
+
+
+# ---- guest names ("Pouring for") ---------------------------------------------------------------
+MAX_GUESTS = 40
+
+
+class Guest(BaseModel):
+    name: str = Field(min_length=1, max_length=30)
+
+
+@app.post("/api/guests", tags=["guest"], summary="Add a name to tonight's guest list")
+async def add_guest(body: Guest):
+    """Names are shared by every screen, newest first. Only while 'Pouring for' is turned on."""
+    if not db.get("ask_who", False):
+        raise HTTPException(409, "Names are turned off. An admin can turn them on in Maintenance.")
+    name = " ".join(body.name.split())
+    with db.tx():
+        guests = [g for g in db.get("guests", []) if g.lower() != name.lower()]
+        db.set("guests", [name, *guests][:MAX_GUESTS])
+    await push_state()
+    return {"guests": db.get("guests", [])}
+
+
+@app.delete("/api/guests/{name}", dependencies=ADMIN, tags=["guest"], summary="Remove one name")
+async def remove_guest(name: str):
+    with db.tx():
+        db.set("guests", [g for g in db.get("guests", []) if g.lower() != name.lower()])
+    await push_state()
+    return {"guests": db.get("guests", [])}
+
+
+@app.delete("/api/guests", dependencies=ADMIN, tags=["guest"], summary="Start a new party: clear every name")
+async def clear_guests():
+    n = len(db.get("guests", []))
+    db.set("guests", None)
+    await push_state()
+    return {"cleared": n}
 
 
 @app.get("/api/backup", dependencies=SESSION, tags=["admin"], summary="Download a backup of the database")

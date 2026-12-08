@@ -51,7 +51,7 @@
       <div class="hero-text">
         <h1>What are we drinking?</h1>
         <p id="themePill" class="theme-pill hidden"></p>
-        <div class="who"><span>Pouring for</span><div id="whoChips" class="who-chips"></div></div>
+        <div class="who hidden" id="whoRow"><span>Pouring for</span><div id="whoChips" class="who-chips"></div></div>
         <p id="offlineNote" class="offline hidden">The machine isn't connected. Check it's switched on and nearby.</p>
       </div>
       <div class="hero-side"><p id="readyNote" class="ready-note"></p><p id="staleNote" class="stale-note hidden"></p></div>
@@ -117,7 +117,7 @@
         <div class="help-icon"><svg viewBox="0 0 60 60" aria-hidden="true"><path d="M14 10h32l-5 40H19z" fill="#fff" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/><path d="M17 28h26l-3 19H20z" fill="#ff4f8b"/><circle cx="45" cy="11" r="7" fill="#8be04e" stroke="#2a1240" stroke-width="3"/></svg></div>
         <div><h3>Order a drink</h3>
         <ol>
-          <li>Tap your name under <b>Pouring for</b>. First time? Tap <b>+ Name</b> and add it once.</li>
+          <li>If you see <b>Pouring for</b>, tap your name so everyone knows whose drink it is. First time? Tap <b>+ Name</b> and add it once.</li>
           <li>Tap a drink card. Cards that say <b>Needs…</b> are missing an ingredient on the bar right now.</li>
           <li>Pick <b>Small</b>, <b>Regular</b> or <b>Large</b>, then tap <b>Make it</b>.</li>
           <li>Put the <b>mixer cup</b> on the tray under the spout when the screen says <b>Place the mixer cup</b>. It pours and stirs by itself.</li>
@@ -466,6 +466,11 @@
           <div class="seg two tiny-seg" id="barUnit"><button type="button" data-barunit="oz">oz</button><button type="button" data-barunit="ml">ml</button></div></div>
         <a id="btnBackup" class="btn quiet" href="/api/backup" download>Download a backup</a>
       </div>
+      <div class="settings">
+        <label class="switch"><input type="checkbox" id="askWho"><span>Ask who each drink is for. Shows <b>Pouring for</b> with guest names, so people know whose drink is in the cup.</span></label>
+        <button id="btnNewParty" class="btn quiet" type="button">Start a new party</button>
+      </div>
+      <p class="sub" id="guestNote"></p>
       <p class="sub">The backup is the whole database: recipes, themes, stations and settings. Keep it somewhere safe; to restore, stop the server and put it back as <code>data/pour-decisions.db</code>.</p>
 
       <h3>This screen</h3>

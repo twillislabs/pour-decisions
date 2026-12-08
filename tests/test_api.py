@@ -187,3 +187,27 @@ def test_suggest_strict(client):
     r = client.get("/api/suggest", params={"have": ["Vodka"], "allow_missing": 0}).json()
     assert r["almost"] == []
     assert client.get("/api/suggest", params={"have": ["Vodka"], "allow_missing": 5}).status_code == 422
+
+
+def test_names_are_off_by_default(client):
+    assert client.get("/api/state").json()["settings"]["ask_who"] is False
+    assert client.post("/api/guests", json={"name": "Sam"}).status_code == 409
+
+
+def test_guest_names_are_shared_and_reset_by_admin(admin):
+    assert admin.put("/api/settings", json={"ask_who": True}).json() == {"unit": "oz", "ask_who": True}
+    admin.cookies.clear()                                         # guests can add names
+    admin.post("/api/guests", json={"name": "Sam"})
+    admin.post("/api/guests", json={"name": "  Alex  "})
+    assert admin.post("/api/guests", json={"name": "sam"}).json()["guests"] == ["sam", "Alex"]
+    assert admin.delete("/api/guests").status_code == 401        # only an admin starts a new party
+    admin.post("/api/admin/login", json={"pin": "2468"})
+    assert admin.delete("/api/guests/alex").json()["guests"] == ["sam"]
+    assert admin.delete("/api/guests").json() == {"cleared": 1}
+    assert admin.get("/api/state").json()["settings"]["guests"] == []
+
+
+def test_settings_change_only_what_is_sent(admin):
+    admin.put("/api/settings", json={"unit": "ml"})
+    admin.put("/api/settings", json={"ask_who": True})
+    assert admin.get("/api/state").json()["settings"]["unit"] == "ml"

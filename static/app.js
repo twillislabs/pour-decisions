@@ -479,14 +479,23 @@
   }
 
   // ---------- who chips ----------
-  const names = () => JSON.parse(localStorage.getItem("barsys.names") || "[]");
-  const who = () => localStorage.getItem("barsys.who") || "";
-  function setWho(n) {
-    localStorage.setItem("barsys.who", n);
-    if (n) { const list = [n, ...names().filter((x) => x !== n)].slice(0, 8); localStorage.setItem("barsys.names", JSON.stringify(list)); }
+  // Names are one list on the server, shared by every screen. Each screen only remembers which name is
+  // picked, and forgets it after every pour so the next person doesn't inherit it.
+  ["barsys.names", "barsys.who"].forEach((k) => localStorage.removeItem(k));
+  const askWho = () => !!state?.settings?.ask_who;
+  const names = () => state?.settings?.guests || [];
+  let picked = "";
+  const who = () => (askWho() && names().some((n) => n.toLowerCase() === picked.toLowerCase()) ? picked : "");
+  async function setWho(n) {
+    picked = n || "";
+    if (n && !names().some((x) => x.toLowerCase() === n.toLowerCase())) {
+      try { state.settings.guests = (await api("POST", "/api/guests", { name: n })).guests; } catch (e) { toast(e.message, true); picked = ""; }
+    }
     renderWho();
   }
   function renderWho() {
+    $("#whoRow").classList.toggle("hidden", !askWho());
+    if (!askWho()) return;
     const cur = who(), list = names();
     const wrap = $("#whoChips");
     wrap.innerHTML = list.map((n) => `<button type="button" class="who-chip ${n === cur ? "on" : ""}" data-who="${esc(n)}">${esc(n)}</button>`).join("") +
@@ -933,6 +942,10 @@
     $$("#pumpGrid .stepper").forEach(syncStepper);
     renderPumpStates(); updateMultiTotal(); renderMachine();
     $$("#barUnit [data-barunit]").forEach((b) => b.classList.toggle("on", b.dataset.barunit === (state.settings?.unit || "oz")));
+    $("#askWho").checked = askWho();
+    const g = names().length;
+    $("#btnNewParty").disabled = !g;
+    $("#guestNote").textContent = g ? `${g} name${g === 1 ? "" : "s"} saved: ${names().slice(0, 12).join(", ")}${g > 12 ? "…" : ""}. Start a new party to clear them on every screen.` : askWho() ? "No names yet. Guests add their own with + Name." : "";
   }
   function renderPumpStates() {
     if (!state?.admin) return;
@@ -1104,7 +1117,7 @@
       clearTimeout(idle);
       idle = setTimeout(() => {
         if (state && BUSY.includes(m().phase)) return resetIdle();
-        $$("dialog[open]").forEach((d) => d.close()); page = 0; show("drinks");
+        $$("dialog[open]").forEach((d) => d.close()); page = 0; picked = ""; renderWho(); show("drinks");
       }, 90000);
     };
     ["pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, resetIdle, { passive: true }));
@@ -1217,7 +1230,7 @@
   $("#dMake").onclick = async () => {
     const id = openDrink; if (!id) return;
     const r = await act(() => api("POST", `/api/pour/drink/${id}`, { scale, who: who() }));
-    if (r) { $("#drinkDlg").close(); overlayOpen = true; renderPour(); }
+    if (r) { $("#drinkDlg").close(); overlayOpen = true; renderPour(); setWho(""); }
   };
   $("#dEdit").onclick = () => { const d = state.drinks.find((x) => x.id === openDrink); $("#drinkDlg").close(); openEditor(d); };
 
@@ -1236,7 +1249,7 @@
   $("#btnMix").onclick = async () => {
     const portions = STATIONS.filter((s) => mix[s] > 0).map((s) => ({ station: s, ml: mix[s] }));
     const r = await act(() => api("POST", "/api/pour/custom", { portions, who: who(), name: $("#mixName").value.trim() || "Custom mix" }));
-    if (r) { overlayOpen = true; renderPour(); }
+    if (r) { overlayOpen = true; renderPour(); setWho(""); }
   };
   $("#btnMixClear").onclick = () => { STATIONS.forEach((s) => (mix[s] = 0)); renderMix(); };
 
@@ -1307,6 +1320,12 @@
 
   $("#btnUnit").onclick = () => setUnit(unit === "ml" ? "oz" : "ml");
   $("#btnLibrary").onclick = async () => { await loadLibrary(); if (lib) { if (!lib.drinks.some((d) => !d.missing.length)) libFilter = "all"; renderLibrary(); $("#libDlg").showModal(); } };
+  $("#askWho").onchange = (e) => act(() => api("PUT", "/api/settings", { ask_who: e.target.checked }), e.target.checked ? "Names turned on" : "Names turned off");
+  $("#btnNewParty").onclick = async () => {
+    const g = names().length;
+    if (!(await ask({ title: "Start a new party?", text: `Clears all ${g} guest name${g === 1 ? "" : "s"} from every screen. Drinks, stations and the menu stay as they are.`, ok: "Clear the names" }))) return;
+    act(() => api("DELETE", "/api/guests"), "Names cleared. Ready for a new party!");
+  };
   $("#btnUnload").onclick = async () => {
     const loaded = STATIONS.filter((s) => state.stations[s]?.ingredient);
     if (!(await ask({ title: "Unload everything?", danger: true, ok: "Unload everything",
