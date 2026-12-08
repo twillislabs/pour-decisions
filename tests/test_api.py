@@ -234,3 +234,19 @@ def test_setup_can_be_finished_and_reopened(admin):
     assert admin.get("/api/state").json()["settings"]["setup_done"] is True
     admin.put("/api/settings", json={"setup_done": False})
     assert admin.get("/api/state").json()["settings"]["setup_done"] is False
+
+
+def test_qr_code_for_a_link(client):
+    r = client.get("/api/qr.svg", params={"url": "http://192.168.1.20:8420/"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert b"<svg" in r.content
+
+
+def test_qr_code_only_makes_links(client):
+    assert client.get("/api/qr.svg", params={"url": "WIFI:S:home;P:secret;;"}).status_code == 422
+
+
+def test_guest_link_settings(admin):
+    r = admin.put("/api/settings", json={"guest_url": "http://bar.local:8420", "wifi_name": "Home"}).json()
+    assert r["guest_url"] == "http://bar.local:8420" and r["wifi_name"] == "Home"
+    assert admin.put("/api/settings", json={"guest_url": "javascript:alert(1)"}).status_code == 422

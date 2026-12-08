@@ -358,7 +358,7 @@
     $("#btnAdminText").textContent = "Settings";
     $("#btnAdmin").setAttribute("aria-label", state.admin ? "Settings (signed in as admin)" : "Settings: set up the bar (needs the admin PIN)");
     if (!state.admin && ["bottles", "maint", "log"].includes(view)) show("drinks");
-    renderShelf(); renderWho(); renderDrinks(); renderLive(); renderLog(); renderParty();
+    renderShelf(); renderWho(); renderDrinks(); renderLive(); renderLog(); renderParty(); renderQr();
     const th = state.theme;
     $("#themePill").classList.toggle("hidden", !th);
     if (th) { $("#themePill").textContent = `Tonight: ${th.name}`; $("#themePill").style.setProperty("--c", th.color); }
@@ -956,6 +956,43 @@
     finishSetup();
   };
   $("#btnSetup").onclick = () => openSetup(0);
+
+  // ---------- guest QR code ----------
+  const LOCAL = /^(localhost|127\.|0\.0\.0\.0|\[?::1\]?)/i;
+  const guestUrl = () => ($("#qrUrl").value.trim() || state?.settings?.guest_url || location.origin).replace(/\/+$/, "") + "/";
+  const qrSrc = (u) => "/api/qr.svg?url=" + encodeURIComponent(u);
+  function renderQr() {
+    if (!state?.admin) return;
+    if (document.activeElement !== $("#qrUrl")) $("#qrUrl").value = state.settings?.guest_url || location.origin;
+    if (document.activeElement !== $("#qrWifi")) $("#qrWifi").value = state.settings?.wifi_name || "";
+    paintQr();
+  }
+  function paintQr() {
+    const u = guestUrl();
+    let host = ""; try { host = new URL(u).hostname; } catch { /* half-typed */ }
+    $("#qrWarn").classList.toggle("hidden", !LOCAL.test(host));
+    if (/^https?:\/\/\S{3,}/.test(u) && $("#qrPreview").dataset.u !== u) { $("#qrPreview").src = qrSrc(u); $("#qrPreview").dataset.u = u; }
+  }
+  $("#qrUrl").addEventListener("input", paintQr);
+  $("#qrUrl").addEventListener("change", () => {
+    const v = $("#qrUrl").value.trim().replace(/\/+$/, "");
+    if (v && !/^https?:\/\/\S+$/.test(v)) return toast("Start the address with http:// or https://", true);
+    act(() => api("PUT", "/api/settings", { guest_url: v === location.origin ? "" : v }));
+  });
+  $("#qrWifi").addEventListener("change", () => act(() => api("PUT", "/api/settings", { wifi_name: $("#qrWifi").value.trim() })));
+  $("#btnQrTest").onclick = () => window.open(guestUrl(), "_blank", "noopener");
+  $("#btnQrPrint").onclick = () => {
+    const u = guestUrl(), wifi = $("#qrWifi").value.trim();
+    let host = ""; try { host = new URL(u).hostname; } catch { return toast("That address doesn't look right", true); }
+    if (LOCAL.test(host)) return toast("Use the server's network address first, so phones can reach it", true);
+    $("#qsUrl").textContent = u.replace(/^https?:\/\//, "").replace(/\/$/, "");
+    $("#qsWifi").textContent = wifi ? `Join the Wi-Fi: ${wifi}` : "";
+    $("#qsWifi").classList.toggle("hidden", !wifi);
+    const img = $("#qsImg");
+    img.onload = () => { img.onload = null; window.print(); };
+    img.src = qrSrc(u);
+    if (img.complete && img.naturalWidth) { img.onload = null; window.print(); }
+  };
   $("#btnOpenLog").onclick = () => show("log");
   $("#setupDlg").addEventListener("cancel", (e) => e.preventDefault());   // Esc shouldn't lose your place
   $("#suBody").addEventListener("change", (e) => {

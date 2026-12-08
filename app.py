@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import re
@@ -15,6 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, S
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+import segno
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
@@ -277,7 +279,8 @@ def full_state(admin: bool) -> dict:
     out = {"theme": {"id": th["id"], "name": th["name"], "color": th["color"]} if th else None,
            "machine": machine.state(), "stations": stations, "drinks": drinks,
            "settings": {"unit": db.get("unit", "oz"), "ask_who": db.get("ask_who", False),
-                        "guests": db.get("guests", []), "setup_done": db.get("setup_done", False)},
+                        "guests": db.get("guests", []), "setup_done": db.get("setup_done", False),
+                        "guest_url": db.get("guest_url", ""), "wifi_name": db.get("wifi_name", "")},
            "limits": {"drink_ml": MAX_DRINK_ML, "station_ml": MAX_STATION_ML, "capacity_ml": STATION_CAPACITY_ML},
            "admin": admin, "admin_configured": auth.configured, "pin_from_env": auth.pin_from_env}
     if admin:
@@ -765,10 +768,25 @@ class BarSettings(BaseModel):
     unit: str | None = Field(None, pattern="^(ml|oz)$", description="Default units for screens that haven't picked their own")
     ask_who: bool | None = Field(None, description="Show 'Pouring for' so each drink can carry a guest's name")
     setup_done: bool | None = Field(None, description="False shows the first-run setup guide to admins again")
+    guest_url: str | None = Field(None, max_length=200, pattern=r"^(https?://\S+)?$",
+                                  description="The address guests open, used for the printable QR code")
+    wifi_name: str | None = Field(None, max_length=60, description="Wi-Fi name printed under the QR code")
 
 
 def _settings() -> dict:
-    return {"unit": db.get("unit", "oz"), "ask_who": db.get("ask_who", False), "setup_done": db.get("setup_done", False)}
+    return {"unit": db.get("unit", "oz"), "ask_who": db.get("ask_who", False), "setup_done": db.get("setup_done", False),
+            "guest_url": db.get("guest_url", ""), "wifi_name": db.get("wifi_name", "")}
+
+
+@app.get("/api/qr.svg", tags=["guest"], summary="A QR code for a link, as SVG",
+         response_class=Response, responses={200: {"content": {"image/svg+xml": {}}}})
+def qr_svg(url: str = Query(min_length=8, max_length=200, pattern=r"^https?://\S+$")):
+    """Used for the printable sign that takes guests to the menu. Links only, so it can't be
+    used to make codes for arbitrary text."""
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=10, border=4, dark="#1d0f2e", xmldecl=False,
+                                    svgns=True, title="Scan for the drinks menu")
+    return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "max-age=3600"})
 
 
 @app.put("/api/settings", dependencies=ADMIN, tags=["admin"], summary="Change bar-wide settings")

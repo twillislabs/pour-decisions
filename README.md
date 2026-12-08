@@ -43,6 +43,8 @@ mixer cup on the tray, and the machine does the rest.
   button, or follow the device.
 - **Set up in five minutes.** On first run a guide asks for an admin PIN, finds the machine,
   and fills the stations from a party theme. Run it again any time from Maintenance.
+- **A QR code for guests.** Print a sign from Maintenance; anyone on the same Wi-Fi scans it and
+  lands on the menu.
 - **Kiosk mode.** No scrolling, swipe between pages, the screen stays awake, and it wanders back to
   the menu when nobody's touching it. Made for a wall tablet or a Raspberry Pi with a touchscreen.
 - **Admin behind a PIN.** Stations, recipes, maintenance (run pumps, drain, calibrate, raw

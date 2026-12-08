@@ -494,6 +494,31 @@ body.kiosk .menu-note h2{font-size:22px}
 .admin-menu button:hover,.admin-menu button:focus-visible{background:var(--surface2)}
 .admin-menu .am-out{margin-top:6px;border-top:2px solid var(--line);border-radius:0 0 12px 12px;color:var(--act)}
 
+/* ---- guest QR code ---- */
+.qr-box{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap;margin:10px 0 18px}
+.qr-img{width:168px;height:168px;border-radius:16px;background:#fff;padding:8px;box-sizing:border-box;flex:none}
+.qr-form{flex:1;min-width:260px;display:flex;flex-direction:column;gap:12px}
+.qr-form .field{display:flex;flex-direction:column;gap:6px;font-weight:800;font-size:15px}
+.qr-form input{border:2px solid var(--line);border-radius:12px;padding:11px 12px;background:var(--bg);color:var(--ink);font:600 16px var(--text)}
+.qr-warn{margin:0;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--bad) 18%,var(--bg));font-size:15px}
+.row-btns{display:flex;gap:10px;flex-wrap:wrap}
+.qr-sheet{display:none}
+@media print{
+  @page{size:auto;margin:14mm}
+  body>*:not(.qr-sheet){display:none !important}
+  html,body{background:#fff !important;color:#1d0f2e}
+  .qr-sheet{display:flex;flex-direction:column;align-items:center;text-align:center;color:#1d0f2e;font-family:var(--text);
+    border:4px solid #1d0f2e;border-radius:28px;padding:12mm 10mm;max-width:150mm;margin:0 auto;break-inside:avoid}
+  .qs-mark{width:22mm;height:22mm}
+  .qr-sheet h1{font:700 40pt var(--display);margin:2mm 0 0}
+  .qs-lead{font:600 20pt var(--display);margin:0 0 6mm}
+  #qsImg{width:95mm;height:95mm}
+  .qs-wifi{font-weight:800;font-size:15pt;margin:5mm 0 0}
+  .qs-steps{font-size:13pt;margin:3mm 0 0;max-width:120mm}
+  .qs-url{font:700 12pt ui-monospace,monospace;margin:4mm 0 0;color:#5a4a6a}
+  .qs-brand{font:600 11pt var(--display);margin:6mm 0 0;color:#5a4a6a}
+}
+
 /* ---- light / dark switch ---- */
 .icon-btn{width:44px;padding:0;justify-content:center;flex:none}
 .icon-btn .i-sun{display:none}
