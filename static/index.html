@@ -477,6 +477,7 @@
       <p class="sub">Sends text exactly as typed. Tap a shortcut to fill it in.</p>
       <div id="chips" class="chips"></div>
       <form id="rawForm" class="row-end"><input id="rawCmd" class="mono grow" placeholder="227,1,10" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn quiet" type="submit">Send</button></form>
+      <label class="switch log-follow"><input type="checkbox" data-follow="maintLog" checked><span>Follow the log</span></label>
       <div id="maintLog" class="log short"></div>
 
       <h3>This bar</h3>
@@ -525,8 +526,9 @@
   <!-- LOG (admin) -->
   <section class="view" id="view-log">
     <div class="band">
-      <h2>Machine log</h2>
-      <p class="sub">Everything sent to and heard from the machine.</p>
+      <div class="row-between"><h2>Machine log</h2>
+        <label class="switch log-follow"><input type="checkbox" data-follow="log" checked><span>Follow</span></label></div>
+      <p class="sub">Everything sent to and heard from the machine. It follows the newest line; scroll up to pause.</p>
       <div id="log" class="log"></div>
     </div>
   </section>

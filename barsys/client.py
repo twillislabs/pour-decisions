@@ -202,14 +202,10 @@ class BarsysClient:
 
     async def _connect(self, dev: BLEDevice) -> None:
         self._ready = False
-        self._client = BleakClient(dev, timeout=20, disconnected_callback=lambda _: None)
+        self._client = BleakClient(dev, timeout=20, disconnected_callback=self._on_disconnect)
         await self._client.connect()
-        # BlueZ negotiates MTU on connect but bleak reports 23 until asked; NUS notify
-        # supports AcquireNotify, which reveals the real value. Commands are ~35 bytes.
-        try:
-            await self._client._backend._acquire_mtu()  # type: ignore[attr-defined]
-        except Exception as e:
-            log.info("MTU acquire failed: %s", e)
+        self._connected_at = time.monotonic()
+        await self._acquire_mtu()
         await self._client.start_notify(p.NUS_NOTIFY, self._on_notify)
         self.address = dev.address
         self.name = dev.name
@@ -223,9 +219,39 @@ class BarsysClient:
         self._ready = True
         self.phase = p.Phase.IDLE
         self.status_text = "Ready"
+        log.info("BLE: connected to %s (%s), MTU %s", dev.name, dev.address, self._client.mtu_size)
         await self._emit("log", dir="sys",
                          text=f"Connected to {dev.name} ({self.device_type.value}), MTU {self._client.mtu_size}")
         await self._status()
+
+    async def _acquire_mtu(self) -> None:
+        """BlueZ negotiates the MTU on connect but bleak reports 23 until asked; the NUS notify
+        characteristic supports AcquireNotify, which reveals the real value. Pour commands are
+        ~35 bytes, so a small MTU means long writes. Right after connecting BlueZ is often still
+        busy ("In Progress"), so wait and try again a few times."""
+        for attempt in range(1, 6):
+            try:
+                await self._client._backend._acquire_mtu()  # type: ignore[attr-defined]
+                if attempt > 1:
+                    log.info("BLE: MTU %s on attempt %d", self._client.mtu_size, attempt)
+                return
+            except Exception as e:
+                if "InProgress" not in str(e) and "In Progress" not in str(e):
+                    log.info("BLE: MTU acquire failed: %s", e)
+                    return
+                await asyncio.sleep(0.4 * attempt)
+        log.warning("BLE: MTU still in progress after 5 tries; long pour commands will use long writes")
+
+    def _on_disconnect(self, _client) -> None:
+        """Log every drop with how long the link lasted, so flaky range shows up in the logs."""
+        up = time.monotonic() - getattr(self, "_connected_at", time.monotonic())
+        job = (self.active_job or {}).get("name")
+        log.warning("BLE: disconnected after %.0f s%s", up, f" during '{job}' ({self.phase.value})" if job else "")
+        try:
+            asyncio.get_running_loop().create_task(
+                self._emit("log", dir="sys", text=f"Disconnected after {up:.0f} s" + (f", during {job}" if job else "")))
+        except RuntimeError:
+            pass
 
     # ---- I/O -----------------------------------------------------------------
     def _on_notify(self, _char, data: bytearray) -> None:
