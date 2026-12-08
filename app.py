@@ -58,8 +58,15 @@ def _migrate(d: dict) -> None:
 
 store.update(_migrate)
 auth = Auth(DATA_DIR, ADMIN_PIN)
-machine = BarsysClient(address=os.getenv("BARSYS_ADDRESS") or None,
-                       name_prefix=os.getenv("BARSYS_NAME_PREFIX", "BARSYS"))
+def _remember_machine(rec: dict | None) -> None:
+    def fn(d):
+        d["machine"] = rec
+    store.update(fn)
+
+
+machine = BarsysClient(address=(os.getenv("BARSYS_ADDRESS") or "").upper() or None,
+                       name_prefix=os.getenv("BARSYS_NAME_PREFIX", "BARSYS"),
+                       remembered=store.read().get("machine"), on_remember=_remember_machine)
 sockets: dict[WebSocket, bool] = {}   # websocket -> is admin
 
 
@@ -658,6 +665,34 @@ async def maint_command(body: MaintCommand):
 async def maint_raw(body: Raw):
     require_connected()
     await machine.send(body.command.strip())
+    return {"ok": True}
+
+
+class UseMachine(BaseModel):
+    address: str = Field(pattern=r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$", examples=["AA:BB:CC:DD:EE:FF"])
+    name: str | None = Field(None, max_length=60)
+
+
+@app.post("/api/machine/scan", dependencies=ADMIN, tags=["maintenance"], summary="Search for nearby Barsys machines")
+async def machine_scan():
+    """Listens for about 6 seconds and returns every machine that advertises as a Barsys,
+    strongest signal first. `rssi` is signal strength in dBm (closer to 0 is nearer)."""
+    try:
+        return {"machines": await machine.scan()}
+    except Exception as e:
+        raise HTTPException(503, f"Bluetooth search failed: {e}")
+
+
+@app.post("/api/machine/use", dependencies=ADMIN, tags=["maintenance"], summary="Connect to a specific machine and remember it")
+async def machine_use(body: UseMachine):
+    await machine.use(body.address, body.name)
+    return {"ok": True}
+
+
+@app.post("/api/machine/forget", dependencies=ADMIN, tags=["maintenance"], summary="Forget the remembered machine")
+async def machine_forget():
+    """Goes back to `BARSYS_ADDRESS` if it is set, otherwise to the first machine named Barsys."""
+    await machine.forget()
     return {"ok": True}
 
 

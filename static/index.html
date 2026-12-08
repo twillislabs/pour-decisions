@@ -145,6 +145,10 @@
           <dd>The tray senses the cup by weight. Lift it off, wait a second and set it down again, centred under the spout. If it still won't see it, ask an admin to run <b>Calibrate machine</b> in Maintenance with the tray empty.</dd>
           <dt>Something is pouring that shouldn't</dt>
           <dd>Tap <b>Stop</b> on the pour screen. Admins also have a red <b>Emergency stop</b> at the top of Maintenance.</dd>
+          <dt>Finding the machine the first time</dt>
+          <dd>Nothing to set up. Switch the Barsys on and the bar finds it by itself, then remembers it, so it connects straight away every time the server starts. If there's more than one Barsys nearby, or it can't find yours, an admin can open <b>Maintenance → Machine connection</b>, tap <b>Search for machines</b> and pick the right one (the nearest has the strongest signal).</dd>
+          <dt>After the machine is switched off or restarted</dt>
+          <dd>Just switch it back on. The bar keeps looking and reconnects by itself within about 10 seconds.</dd>
           <dt>"The machine isn't connected"</dt>
           <dd>Check the Barsys is switched on. The bar can only talk to it over Bluetooth from close by, and only one thing can be connected at a time, so close the official Barsys app on any phone. It reconnects on its own within about 30 seconds.</dd>
           <dt>"Hang on, the machine is busy"</dt>
@@ -285,6 +289,8 @@
             <tr><td>Stop dispensing</td><td>Stops liquid that's flowing. A job still waiting for a glass stays waiting; use Cancel &amp; reset for that.</td><td><code>227,222</code></td></tr>
             <tr><td>Cancel &amp; reset</td><td>Ends whatever the machine is doing and returns it to idle.</td><td><code>202</code></td></tr>
             <tr><td>Calibrate machine</td><td>Re-zeroes the tray sensor that detects the glass. Run it with the tray empty.</td><td><code>208100</code></td></tr>
+            <tr><td>Search for machines</td><td>Listens for about 6 seconds for nearby Barsys machines. Tap <b>Use this one</b> to connect to one and remember it.</td><td>none</td></tr>
+            <tr><td>Forget this machine</td><td>Stops using the remembered machine and looks for any Barsys again (or the one in <code>BARSYS_ADDRESS</code>).</td><td>none</td></tr>
             <tr><td>Reconnect Bluetooth</td><td>Drops the connection and reconnects. Nothing is sent to the machine.</td><td>none</td></tr>
           </tbody></table></div>
 
@@ -396,6 +402,10 @@
         <button id="btnEstop" class="btn estop" type="button">Emergency stop</button>
         <p class="sub">Stops anything flowing and clears the job. Works any time.</p>
       </div>
+
+      <h3>Machine connection</h3>
+      <div id="machineBox" class="machine-box" aria-live="polite"></div>
+      <div id="scanList" class="scan-list hidden"></div>
 
       <h3>Pumps</h3>
       <p class="sub">Runs one pump on its own. The machine waits for a glass or container on the tray first.</p>

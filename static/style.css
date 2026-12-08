@@ -388,6 +388,27 @@ body.kiosk .menu-note{padding:12px 18px;margin-bottom:10px;flex:none;width:100%;
 body.kiosk .menu-note h2{font-size:22px}
 @media (max-width:600px){.menu-note{flex-direction:column;align-items:flex-start;gap:10px}.menu-note .note-glass{width:52px}}
 
+/* ---- machine connection ---- */
+.machine-box{display:flex;align-items:center;gap:16px;flex-wrap:wrap;background:var(--surface);border:3px solid var(--hero-ink);border-radius:var(--r);padding:16px 20px}
+.mb-dot{width:16px;height:16px;border-radius:50%;background:#ff5d73;box-shadow:0 0 0 4px color-mix(in srgb,#ff5d73 25%,transparent);flex:none}
+.mb-dot.on{background:#2ecc71;box-shadow:0 0 0 4px color-mix(in srgb,#2ecc71 25%,transparent)}
+.mb-text{display:flex;flex-direction:column;gap:2px;flex:1 1 260px;min-width:0}
+.mb-text b{font:600 20px var(--display)}
+.mb-text span{color:var(--muted)}
+.mb-hint{font-size:14px}
+.mb-actions{display:flex;gap:10px;flex-wrap:wrap}
+.scan-list{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.scan-row{display:flex;align-items:center;gap:14px;background:var(--surface);border-radius:16px;padding:12px 16px}
+.scan-row .grow{display:flex;flex-direction:column;flex:1;min-width:0}
+.scan-row span{color:var(--muted);font-size:14px}
+.bars{display:inline-flex;align-items:flex-end;gap:3px;height:22px;width:26px;flex:none}
+.bars i{flex:1;background:color-mix(in srgb,var(--hero-ink) 18%,transparent);border-radius:2px}
+.bars i.on{background:var(--hero-ink)}
+.pill-ok{background:#2ecc71;color:#fff;font-weight:800;border-radius:999px;padding:4px 12px;font-size:14px}
+.scan-wait{display:flex;align-items:center;gap:10px}
+.spin{width:18px;height:18px;border:3px solid color-mix(in srgb,var(--hero-ink) 20%,transparent);border-top-color:var(--hero-ink);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
 /* ---- themed confirm / prompt ---- */
 dialog.ask .sheet-body{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:30px 26px 24px}
 .ask-icon svg{width:64px;height:64px;display:block}

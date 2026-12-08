@@ -19,8 +19,18 @@ Listener = Callable[[dict], Awaitable[None]]
 
 
 class BarsysClient:
-    def __init__(self, address: str | None = None, name_prefix: str = "BARSYS"):
-        self.address = address
+    def __init__(self, address: str | None = None, name_prefix: str = "BARSYS",
+                 remembered: dict | None = None, on_remember: Callable[[dict | None], None] | None = None):
+        # Which machine to use, in order: one picked or remembered in the app, the
+        # BARSYS_ADDRESS setting, or else the first machine that advertises as a Barsys.
+        self.configured = address
+        self.remembered = remembered or None
+        self.on_remember = on_remember
+        self.address = (self.remembered or {}).get("address") or address
+        self.source = "remembered" if self.remembered else "configured" if address else "auto"
+        self._scan_lock = asyncio.Lock()
+        self._wake = asyncio.Event()
+        self.last_seen: float | None = None
         self.name_prefix = name_prefix.upper()
         self.name: str | None = None
         self.device_type = p.DeviceType.UNKNOWN
@@ -62,6 +72,8 @@ class BarsysClient:
             "connected": self.connected,
             "name": self.name,
             "address": self.address,
+            "source": self.source,
+            "configured": self.configured,
             "device_type": self.device_type.value,
             "phase": self.phase.value,
             "status_text": self.status_text,
@@ -90,14 +102,59 @@ class BarsysClient:
         if self._client and self._client.is_connected:
             await self._client.disconnect()
 
+    def _is_barsys(self, d, adv) -> bool:
+        return ((adv.local_name or d.name or "").upper().startswith(self.name_prefix)
+                or p.NUS_SERVICE in [u.lower() for u in adv.service_uuids])
+
     async def _find(self) -> BLEDevice | None:
-        if self.address:
-            return await BleakScanner.find_device_by_address(self.address, timeout=10)
-        return await BleakScanner.find_device_by_filter(
-            lambda d, adv: (adv.local_name or d.name or "").upper().startswith(self.name_prefix)
-            or p.NUS_SERVICE in [u.lower() for u in adv.service_uuids],
-            timeout=10,
-        )
+        async with self._scan_lock:
+            if self.address:
+                return await BleakScanner.find_device_by_address(self.address, timeout=8)
+            return await BleakScanner.find_device_by_filter(self._is_barsys, timeout=8)
+
+    # ---- choosing a machine ----------------------------------------------------
+    async def scan(self, seconds: float = 6) -> list[dict]:
+        """Look for nearby Barsys machines. The connected one is listed even if it has
+        stopped advertising (machines usually go quiet while connected)."""
+        async with self._scan_lock:
+            found = await BleakScanner.discover(timeout=seconds, return_adv=True)
+        out = []
+        for dev, adv in found.values():
+            if self._is_barsys(dev, adv):
+                out.append({"address": dev.address, "name": adv.local_name or dev.name or "Barsys",
+                            "rssi": adv.rssi, "connected": self.connected and dev.address == self.address})
+        if self.connected and not any(x["address"] == self.address for x in out):
+            out.append({"address": self.address, "name": self.name or "Barsys", "rssi": None, "connected": True})
+        out.sort(key=lambda x: (not x["connected"], -(x["rssi"] if x["rssi"] is not None else -999)))
+        return out
+
+    async def use(self, address: str, name: str | None = None) -> None:
+        """Switch to a specific machine and remember it."""
+        address = address.upper()
+        changed = address != self.address
+        self.address, self.source = address, "chosen"
+        self.remembered = {"address": address, "name": name}
+        if self.on_remember:
+            self.on_remember(self.remembered)
+        await self._emit("log", dir="sys", text=f"Machine chosen: {name or address}")
+        if changed and self._client and self._client.is_connected:
+            await self._client.disconnect()
+        self._wake.set()
+        await self._status()
+
+    async def forget(self) -> None:
+        """Forget the remembered machine and go back to the setting, or to searching by name."""
+        self.remembered = None
+        if self.on_remember:
+            self.on_remember(None)
+        self.address = self.configured
+        self.source = "configured" if self.configured else "auto"
+        await self._emit("log", dir="sys", text="Forgot the machine; " + (
+            "using BARSYS_ADDRESS" if self.configured else "searching for any Barsys"))
+        if self._client and self._client.is_connected:
+            await self._client.disconnect()
+        self._wake.set()
+        await self._status()
 
     async def _run_forever(self) -> None:
         backoff = 2
@@ -107,7 +164,7 @@ class BarsysClient:
                 await self._status()
                 dev = await self._find()
                 if not dev:
-                    raise RuntimeError("machine not found")
+                    raise RuntimeError("machine not found" + (f" at {self.address}" if self.address else ""))
                 await self._connect(dev)
                 backoff = 2
                 while self.connected and not self._stop.is_set():
@@ -119,8 +176,14 @@ class BarsysClient:
                 await self._emit("log", dir="sys", text=f"Connection problem: {e}")
             self.status_text = "Disconnected, retrying..."
             await self._status()
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, 30)
+            # Retry quickly at first, then every 10 s, so a machine that was switched off or
+            # restarted is picked up again soon after it comes back. use()/forget() wake us early.
+            self._wake.clear()
+            try:
+                await asyncio.wait_for(self._wake.wait(), backoff)
+                backoff = 2
+            except asyncio.TimeoutError:
+                backoff = min(backoff * 2, 10)
 
     async def _connect(self, dev: BLEDevice) -> None:
         self._ready = False
@@ -135,6 +198,12 @@ class BarsysClient:
         await self._client.start_notify(p.NUS_NOTIFY, self._on_notify)
         self.address = dev.address
         self.name = dev.name
+        self.last_seen = time.time()
+        if self.source == "auto":   # found by name: remember it so start-up goes straight to it
+            self.source = "remembered"
+            self.remembered = {"address": dev.address, "name": dev.name}
+            if self.on_remember:
+                self.on_remember(self.remembered)
         self.device_type = p.device_type(dev.name)
         self._ready = True
         self.phase = p.Phase.IDLE

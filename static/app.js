@@ -325,8 +325,51 @@
       if (!$("#view-maint").contains(document.activeElement)) renderMaint();
     }
   }
+  // ---------- machine connection (Maintenance) ----------
+  let scanning = false, scanResults = null;
+  const SRC = {
+    chosen: "Chosen here, remembered",
+    remembered: "Found automatically, remembered",
+    configured: "Set in the server settings (BARSYS_ADDRESS)",
+    auto: "Searching for any Barsys nearby",
+  };
+  function bars(rssi) {
+    const n = rssi == null ? 4 : rssi > -60 ? 4 : rssi > -70 ? 3 : rssi > -80 ? 2 : 1;
+    return `<span class="bars" title="${rssi == null ? "Connected" : rssi + " dBm"}" aria-label="Signal ${n} of 4">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? "on" : ""}" style="height:${i * 25}%"></i>`).join("")}</span>`;
+  }
+  function renderMachine() {
+    if (!state?.admin) return;
+    const mm = m();
+    const title = mm.connected ? `Connected to ${esc(mm.name || "Barsys")}` : esc(mm.status_text || "Not connected");
+    const canForget = mm.source === "chosen" || mm.source === "remembered";
+    $("#machineBox").innerHTML = `<div class="mb-dot ${mm.connected ? "on" : ""}"></div>
+      <div class="mb-text"><b>${title}</b>
+        <span>${mm.address ? `<code>${esc(mm.address)}</code> · ` : ""}${SRC[mm.source] || ""}</span>
+        ${!mm.connected ? `<span class="mb-hint">Keeps trying every few seconds. Check the Barsys is on, close by, and not connected to a phone.</span>` : ""}</div>
+      <div class="mb-actions">
+        <button type="button" class="btn go small" data-mscan="1" ${scanning ? "disabled" : ""}>${scanning ? "Searching…" : "Search for machines"}</button>
+        ${canForget ? `<button type="button" class="btn quiet small" data-mforget="1">Forget this machine</button>` : ""}
+      </div>`;
+    const list = $("#scanList");
+    list.classList.toggle("hidden", !scanning && !scanResults);
+    if (scanning) { list.innerHTML = `<p class="sub scan-wait"><span class="spin"></span> Listening for Barsys machines…</p>`; return; }
+    if (!scanResults) return;
+    list.innerHTML = scanResults.length ? scanResults.map((x) => `<div class="scan-row">${bars(x.rssi)}
+        <div class="grow"><b>${esc(x.name)}</b><span><code>${esc(x.address)}</code>${x.rssi != null ? ` · ${x.rssi} dBm` : ""}</span></div>
+        ${x.connected || (x.address === mm.address && mm.connected) ? `<span class="pill-ok">In use</span>`
+          : `<button type="button" class="btn quiet small" data-muse="${esc(x.address)}" data-mname="${esc(x.name)}">Use this one</button>`}</div>`).join("")
+      : `<p class="sub">No Barsys found. Make sure it's switched on and nearby, and that the Barsys phone app isn't connected to it, then search again.</p>`;
+  }
+  async function scanMachines() {
+    scanning = true; scanResults = null; renderMachine();
+    try { scanResults = (await api("POST", "/api/machine/scan")).machines; }
+    catch (e) { scanResults = null; toast(e.message || "Search failed", true); }
+    scanning = false; renderMachine();
+  }
+
   function renderLive() {
     const mm = m();
+    renderMachine();
     setConn(mm.connected, mm.connected ? "Connected" : "Offline");
     $("#offlineNote").classList.toggle("hidden", mm.connected);
     renderPour(); renderPumpStates(); renderDrinkButtons(); updateMixTotal(); updateMultiTotal();
@@ -726,7 +769,7 @@
     $("#btnChangePin").classList.toggle("hidden", !!state.pin_from_env);
     $("#wakeToggle").checked = wakeWanted();
     $$("#pumpGrid .stepper").forEach(syncStepper);
-    renderPumpStates(); updateMultiTotal();
+    renderPumpStates(); updateMultiTotal(); renderMachine();
   }
   function renderPumpStates() {
     if (!state?.admin) return;
@@ -915,6 +958,16 @@
         .then((n) => { n = (n || "").slice(0, 30); if (n) setWho(n); });
     }
     else if (t.dataset.page) turnPage(+t.dataset.page);
+    else if (t.dataset.mscan) scanMachines();
+    else if (t.dataset.muse) {
+      const addr = t.dataset.muse, name = t.dataset.mname;
+      ask({ title: `Use ${name}?`, text: `The bar disconnects from the current machine (if any), connects to ${addr} and remembers it.`, ok: "Use this one" })
+        .then((y) => y && act(async () => { const r = await api("POST", "/api/machine/use", { address: addr, name }); scanResults = null; renderMachine(); return r; }, `Connecting to ${name}`));
+    }
+    else if (t.dataset.mforget) {
+      ask({ title: "Forget this machine?", text: state.machine.configured ? "The bar goes back to the machine set in BARSYS_ADDRESS." : "The bar disconnects and connects to the first Barsys it finds, then remembers that one.", ok: "Forget it", danger: true })
+        .then((y) => y && act(() => api("POST", "/api/machine/forget"), "Machine forgotten"));
+    }
     else if (t.dataset.note === "themes") $("#btnThemes").click();
     else if (t.dataset.note === "library") $("#btnLibrary").click();
     else if (t.dataset.note === "stations") show("bottles");

@@ -32,7 +32,7 @@ phone app can't connect, and the other way round.
 
 | env | default | |
 |---|---|---|
-| `BARSYS_ADDRESS` | auto | BLE MAC; blank = first device named `BARSYS*` |
+| `BARSYS_ADDRESS` | auto | BLE MAC; blank = first device named `BARSYS*`. Once found, the machine is remembered; admins can search for and pick another under **Maintenance → Machine connection** (a machine picked there overrides this) |
 | `BARSYS_MAX_DRINK_ML` | 350 | refuse pours larger than this |
 | `BARSYS_MAX_STATION_ML` | 200 | per-station cap |
 | `BARSYS_ADMIN_PIN` | blank | admin PIN; blank = choose it from the web page on first use (stored hashed in `data/admin.json`) |
