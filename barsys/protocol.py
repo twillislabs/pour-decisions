@@ -38,7 +38,7 @@ CMD_CALIBRATE = "208100"        # R.string.calibrate_machine, sent from the read
 CMD_RENAME = "241"              # model-specific final names; deliberately not exposed
 
 # Named commands for the maintenance page. (key, label, command, device types or None = all)
-MAINT_COMMANDS: list[tuple[str, str, str, tuple["DeviceType", ...] | None]] = []  # filled below
+MAINT_COMMANDS: list[tuple[str, str, str, tuple[DeviceType, ...] | None]] = []  # filled below
 
 # Shaker-only (from OTACommands); listed so the maintenance page covers every model.
 SHAKER_BLADE_SLOW = "204,100" + ",0" * 13

@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time
 from collections import deque
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 from bleak import BleakClient, BleakScanner
 from bleak.backends.device import BLEDevice
@@ -182,7 +182,7 @@ class BarsysClient:
             try:
                 await asyncio.wait_for(self._wake.wait(), backoff)
                 backoff = 2
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 backoff = min(backoff * 2, 10)
 
     async def _connect(self, dev: BLEDevice) -> None:

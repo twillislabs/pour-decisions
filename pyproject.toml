@@ -1,0 +1,50 @@
+[project]
+name = "pour-decisions"
+version = "1.0.0"
+description = "A party-friendly web app, REST API and MCP server for the Barsys 360 cocktail machine."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "twillislabs" }]
+requires-python = ">=3.12"
+keywords = ["barsys", "cocktail", "bluetooth", "ble", "fastapi", "mcp", "home-automation", "kiosk"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: FastAPI",
+    "Intended Audience :: End Users/Desktop",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Home Automation",
+]
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "bleak>=0.22",
+    "mcp>=2.3,<3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6"]
+
+[project.urls]
+Homepage = "https://github.com/twillislabs/pour-decisions"
+Issues = "https://github.com/twillislabs/pour-decisions/issues"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 130
+target-version = "py312"
+extend-exclude = [".venv", "data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = [
+    "E731",   # small lambdas read fine here
+    "B008",   # FastAPI declares dependencies as default arguments
+    "UP042",  # (str, Enum) keeps the JSON values; StrEnum changes str()
+]
+
+[tool.ruff.lint.per-file-ignores]
+"barsys/library.py" = ["E501"]   # recipe data reads best one drink per line
