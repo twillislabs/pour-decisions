@@ -1,0 +1,1096 @@
+{
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const STATIONS = ["A", "B", "C", "D", "E", "F"];
+  const BUSY = ["waiting_glass", "pouring", "paused", "remove_glass"];
+  const END = ["done", "cancelled"];
+  const SWATCHES = ["#ff4f8b", "#ffd23f", "#3ddc97", "#3ec1ff", "#ff8c42", "#b98cff", "#ff6b6b", "#7ee8fa", "#c6e377", "#f9a8d4"];
+  const GLASS_ML = 250;
+
+  let state = null;
+  let view = "drinks";
+  let scale = 1;
+  let openDrink = null;
+  let editingId = null;
+  let editColor = SWATCHES[0];
+  let overlayOpen = false;
+  let lastJobKey = "";
+  const mix = {}, multi = {}, pumpMl = {};
+
+  // ---------- units: everything is stored and sent in ml; oz is display only ----------
+  const OZ = 29.5735;
+  { const q = new URLSearchParams(location.search).get("unit"); if (q === "oz" || q === "ml") localStorage.setItem("barsys.unit", q); }
+  let unit = localStorage.getItem("barsys.unit") === "oz" ? "oz" : "ml";
+  const trim = (s) => s.replace(/\.?0+$/, "");
+  function fmt(ml) {
+    if (unit === "ml") return `${Math.round(ml)} ml`;
+    const n = ml / OZ;
+    return `${trim(n < 1 ? n.toFixed(2) : n.toFixed(1))} oz`;
+  }
+  const toDisp = (ml) => (unit === "oz" ? Math.round((ml / OZ) * 100) / 100 : Math.round(ml));
+  const toMl = (v) => Math.round(unit === "oz" ? v * OZ : v);
+  function setUnit(u) {
+    unit = u; localStorage.setItem("barsys.unit", u);
+    $$("#btnUnit [data-u]").forEach((el) => el.classList.toggle("on", el.dataset.u === u));
+    if (state) renderAll();
+  }
+
+  // ---------- ingredient colours ----------
+  const ING_COLORS = [
+    [/blue cura|curacao/, "#2e9bff"], [/lime/, "#8be04e"], [/lemon/, "#ffe14d"], [/orange|triple|cointreau|aperol/, "#ff9f1c"],
+    [/cranberr|grenadine|cherry|campari|raspberr|strawberr/, "#e8285f"], [/pineapple|passion|mango/, "#ffd23f"],
+    [/cola|coffee|kahl|espresso/, "#6b3a1f"], [/whisk|bourbon|brandy|cognac|dark rum|spiced|amaretto/, "#d0802c"],
+    [/syrup|honey|agave/, "#f3c969"], [/peach|apricot/, "#ffb38a"], [/mint|melon|midori/, "#3ddc97"],
+    [/cream|coconut|milk|baileys/, "#fff1dc"], [/tonic|soda|water|sprite|lemonade|ginger/, "#d4f1ff"],
+    [/vodka|gin|tequila|rum|sake|vermouth|prosecco|wine/, "#e4f3ff"],
+  ];
+  function ingColor(name) {
+    const n = (name || "").toLowerCase();
+    for (const [re, c] of ING_COLORS) if (re.test(n)) return c;
+    let h = 0; for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return SWATCHES[h % SWATCHES.length];
+  }
+  const norm = (s) => (s || "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+  const stationOf = (ing) => STATIONS.find((s) => norm(state.stations[s]?.ingredient) === norm(ing));
+
+  // ---------- ingredient autocomplete ----------
+  const CATALOG = ["Vodka", "Gin", "White Rum", "Dark Rum", "Spiced Rum", "Coconut Rum", "Tequila", "Mezcal", "Whiskey", "Bourbon", "Rye Whiskey", "Scotch",
+    "Brandy", "Cognac", "Triple Sec", "Cointreau", "Grand Marnier", "Blue Curacao", "Amaretto", "Kahlua", "Coffee Liqueur", "Baileys", "Peach Schnapps",
+    "Midori", "Malibu", "Chambord", "St-Germain", "Campari", "Aperol", "Sweet Vermouth", "Dry Vermouth", "Lillet Blanc", "Prosecco", "Sake",
+    "Lime Juice", "Lemon Juice", "Orange Juice", "Grapefruit Juice", "Pineapple Juice", "Cranberry Juice", "Apple Juice", "Tomato Juice", "Passion Fruit Juice",
+    "Mango Juice", "Pomegranate Juice", "Simple Syrup", "Honey Syrup", "Agave Syrup", "Grenadine", "Orgeat", "Raspberry Syrup", "Ginger Syrup",
+    "Cola", "Tonic Water", "Soda Water", "Ginger Beer", "Ginger Ale", "Lemonade", "Lemon-Lime Soda", "Cream of Coconut", "Coconut Milk", "Cream",
+    "Cold Brew Coffee", "Espresso", "Water"];
+  function acCandidates() {
+    const names = new Map(); // lower -> {name, drinks:Set, bottle}
+    const add = (n) => { const k = norm(n); if (k && !names.has(k)) names.set(k, { name: n.trim(), drinks: new Set(), bottle: null }); return names.get(k); };
+    state.drinks.forEach((d) => d.ingredients.forEach((i) => add(i.ingredient).drinks.add(d.name)));
+    STATIONS.forEach((s) => { const n = state.stations[s]?.ingredient; if (n) add(n).bottle = s; });
+    CATALOG.forEach(add);
+    return [...names.values()];
+  }
+  function acScore(c, q) {
+    const n = c.name.toLowerCase();
+    if (!q) return c.drinks.size ? 50 + c.drinks.size : 0;
+    if (n === q) return 100;
+    if (n.startsWith(q)) return 80 + c.drinks.size;
+    if (n.split(/[\s-]+/).some((w) => w.startsWith(q))) return 60 + c.drinks.size;
+    if (n.includes(q)) return 40 + c.drinks.size;
+    // forgiving: every typed letter appears in order (e.g. "lmjc" -> Lime Juice)
+    let i = 0; for (const ch of n) if (ch === q[i]) i++;
+    return i === q.length && q.length > 2 ? 20 : 0;
+  }
+  function acHint(c, forBottle) {
+    if (forBottle) {
+      const missingFor = state.drinks.filter((d) => d.missing.some((m) => norm(m) === norm(c.name))).length;
+      if (c.bottle) return `Already in station ${c.bottle}`;
+      if (missingFor) return `Unlocks ${missingFor} drink${missingFor > 1 ? "s" : ""}`;
+    } else if (c.bottle) return `In station ${c.bottle}`;
+    if (c.drinks.size) return `In ${c.drinks.size} recipe${c.drinks.size > 1 ? "s" : ""}`;
+    return "";
+  }
+  let ac = null; // {input, box, items, idx}
+  function acClose() { if (ac) { ac.box.remove(); ac.input.setAttribute("aria-expanded", "false"); ac = null; } }
+  function acOpen(input) {
+    const q = norm(input.value), forBottle = !!input.dataset.bottle;
+    let items = acCandidates().map((c) => ({ c, s: acScore(c, q) })).filter((x) => x.s > 0 || !q);
+    if (forBottle && !q) items.forEach((x) => (x.s = state.drinks.filter((d) => d.missing.some((m) => norm(m) === norm(x.c.name))).length * 10 + (x.c.drinks.size ? 1 : 0)));
+    items = items.sort((a, b) => b.s - a.s || a.c.name.localeCompare(b.c.name)).slice(0, 7).map((x) => x.c);
+    if (q && items.length === 1 && norm(items[0].name) === q) items = [];
+    if (!items.length) return acClose();
+    if (!ac || ac.input !== input) {
+      acClose();
+      const box = document.createElement("div");
+      box.className = "ac"; box.setAttribute("role", "listbox"); box.id = "ac-list";
+      input.parentElement.classList.add("ac-host"); input.insertAdjacentElement("afterend", box);
+      input.setAttribute("aria-controls", "ac-list"); input.setAttribute("aria-autocomplete", "list");
+      ac = { input, box, items: [], idx: -1 };
+    }
+    ac.items = items; ac.idx = -1; input.setAttribute("aria-expanded", "true");
+    const qq = input.value.trim();
+    ac.box.innerHTML = items.map((c, i) => {
+      const hint = acHint(c, forBottle), n = esc(c.name);
+      const at = qq ? c.name.toLowerCase().indexOf(qq.toLowerCase()) : -1;
+      const label = at >= 0 ? esc(c.name.slice(0, at)) + "<b>" + esc(c.name.slice(at, at + qq.length)) + "</b>" + esc(c.name.slice(at + qq.length)) : n;
+      return `<div class="ac-opt" role="option" id="ac-${i}" data-i="${i}"><span class="sw" style="--lc:${ingColor(c.name)}"></span><span class="ac-name">${label}</span>${hint ? `<span class="ac-hint">${esc(hint)}</span>` : ""}</div>`;
+    }).join("");
+  }
+  function acPick(i) {
+    if (!ac || !ac.items[i]) return;
+    const input = ac.input; input.value = ac.items[i].name;
+    acClose();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    if (input.dataset.bottle) input.blur();
+  }
+  function acMove(d) {
+    if (!ac) return;
+    ac.idx = (ac.idx + d + ac.items.length) % ac.items.length;
+    $$(".ac-opt", ac.box).forEach((el, i) => el.classList.toggle("on", i === ac.idx));
+    ac.input.setAttribute("aria-activedescendant", "ac-" + ac.idx);
+  }
+  const isAc = (el) => el?.matches?.("input[data-ac]");
+  document.addEventListener("focusin", (e) => { if (isAc(e.target)) acOpen(e.target); });
+  document.addEventListener("input", (e) => { if (isAc(e.target) && e.isTrusted) acOpen(e.target); });
+  document.addEventListener("focusout", (e) => { if (ac && e.target === ac.input) setTimeout(() => { if (ac && document.activeElement !== ac.input) acClose(); }, 120); });
+  document.addEventListener("keydown", (e) => {
+    if (!ac || e.target !== ac.input) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); acMove(1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); acMove(-1); }
+    else if (e.key === "Enter" && ac.idx >= 0) { e.preventDefault(); acPick(ac.idx); }
+    else if (e.key === "Escape") acClose();
+  });
+  // pointerdown (not click) so the pick lands before the input loses focus
+  document.addEventListener("pointerdown", (e) => {
+    const o = e.target.closest?.(".ac-opt"); if (!o) return;
+    e.preventDefault(); acPick(+o.dataset.i);
+  });
+
+  // ---------- themed confirm / prompt ----------
+  const ASK_ICONS = {
+    q: `<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#ffd23f" stroke="#2a1240" stroke-width="3"/><path d="M18 19a6 6 0 1 1 8.5 5.4c-1.6.8-2.5 2-2.5 3.6v1" fill="none" stroke="#2a1240" stroke-width="3.5" stroke-linecap="round"/><circle cx="24" cy="35" r="2.3" fill="#2a1240"/></svg>`,
+    warn: `<svg viewBox="0 0 48 48"><path d="M24 4l21 38H3z" fill="#ff6b6b" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/><path d="M24 18v11" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="24" cy="35" r="2.4" fill="#fff"/></svg>`,
+    name: `<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#3ec1ff" stroke="#2a1240" stroke-width="3"/><circle cx="24" cy="19" r="6.5" fill="#fff" stroke="#2a1240" stroke-width="3"/><path d="M12 37c2-7 7-9 12-9s10 2 12 9" fill="#fff" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/></svg>`,
+  };
+  function ask({ title, text = "", ok = "OK", cancel = "Cancel", danger = false, input = null, icon }) {
+    const dlg = $("#askDlg"), inp = $("#askInput");
+    $("#askTitle").textContent = title;
+    $("#askText").textContent = text;
+    $("#askText").classList.toggle("hidden", !text);
+    $("#askIcon").innerHTML = ASK_ICONS[icon || (input !== null ? "name" : danger ? "warn" : "q")];
+    $("#askOk").textContent = ok;
+    $("#askOk").className = "btn " + (danger ? "stop" : "go");
+    $("#askCancel").textContent = cancel;
+    inp.classList.toggle("hidden", input === null);
+    inp.value = input?.value || ""; inp.placeholder = input?.placeholder || "";
+    dlg.returnValue = "";
+    dlg.showModal();
+    if (input !== null) setTimeout(() => inp.focus(), 50);
+    return new Promise((resolve) => {
+      $("#askCancel").onclick = () => dlg.close("cancel");
+      dlg.addEventListener("close", () => {
+        const yes = dlg.returnValue === "ok";
+        resolve(input !== null ? (yes ? inp.value.trim() : null) : yes);
+      }, { once: true });
+    });
+  }
+
+  // ---------- by-hand items (ice, toppers, garnishes) ----------
+  const TOOLS = /^(shaker tin|mixing glass)$/i;   // older recipes; the mixer cup replaces these
+  const handOf = (d, when) => (d?.hand || []).filter((h) => !when || h.when === when);
+  function handIcon(item) {
+    if (/^pour$/i.test(item)) return `<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h9l-1 9H5z" fill="#ff4f8b" stroke="#2a1240" stroke-width="2" stroke-linejoin="round" transform="rotate(-25 8 10)"/><path d="M15 13v6M12 19h6" stroke="#2a1240" stroke-width="2" stroke-linecap="round"/></svg>`;
+    if (/^ice$/i.test(item)) return `<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l7-4 7 4v8l-7 4-7-4z" fill="#d4f1ff" stroke="#2a1240" stroke-width="2" stroke-linejoin="round"/><path d="M5 8l7 4 7-4M12 12v8" fill="none" stroke="#2a1240" stroke-width="1.6"/></svg>`;
+    if (TOOLS.test(item)) return `<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10l-1.5 18h-7z" fill="#e8e3ee" stroke="#2a1240" stroke-width="2" stroke-linejoin="round"/></svg>`;
+    return `<span class="sw" style="--lc:${ingColor(item)}"></span>`;
+  }
+  const handLi = (h) => `<li>${handIcon(h.item)}<b>${esc(h.item)}</b>${h.note ? `<span>${esc(h.note)}</span>` : ""}</li>`;
+  function handSummary(d) { // short list for cards: "+ Ice, Lime wedge"
+    const xs = handOf(d).filter((h) => !TOOLS.test(h.item)).map((h) => h.item);
+    return [...new Set(xs)].join(", ");
+  }
+
+  // ---------- drawings ----------
+  function glassHTML(layers, opts = {}) {
+    return `<div class="glass-wrap ${opts.cls || ""}"><div class="glass-liquid">${layers.map((l, i) =>
+      `<div class="layer" data-i="${i}" style="--lc:${l.color};height:${l.h ?? 0}%"></div>`).join("")}</div>
+      <svg class="glass-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M9 6 L91 6 L80 97 L20 97 Z"/><path class="shine" d="M21 16 L27 86"/></svg>
+      ${opts.garnish ? `<div class="garnish" style="--g:${opts.garnish}"></div>` : ""}</div>`;
+  }
+  function drinkLayers(d, fill = 86) {
+    const total = d.ingredients.reduce((a, i) => a + i.ml, 0) || 1;
+    return d.ingredients.map((i) => ({ color: ingColor(i.ingredient), h: (i.ml / total) * fill, name: i.ingredient }));
+  }
+  function garnishFor(d) {
+    const n = d.ingredients.map((i) => i.ingredient.toLowerCase()).join(" ");
+    if (/lime/.test(n)) return "#8be04e";
+    if (/lemon/.test(n)) return "#ffe14d";
+    if (/orange/.test(n)) return "#ff9f1c";
+    return null;
+  }
+  let bottleN = 0;
+  function bottleSVG(letter, ing) {
+    const id = "bc" + (++bottleN), c = ing ? ingColor(ing) : "transparent";
+    // a built-in station: a rounded tank with a fill slot on the lid
+    const tank = "M10 22a8 8 0 0 1 8-8h24a8 8 0 0 1 8 8v86a8 8 0 0 1-8 8H18a8 8 0 0 1-8-8z";
+    return `<svg viewBox="0 0 60 120" aria-hidden="true"><defs><clipPath id="${id}"><path d="${tank}"/></clipPath></defs>
+      <path d="${tank}" fill="rgba(255,255,255,.55)"/>
+      <rect x="0" y="${ing ? 34 : 112}" width="60" height="90" fill="${c}" clip-path="url(#${id})"/>
+      <rect x="16" y="62" width="28" height="26" rx="5" fill="#fff" stroke="#2a1240" stroke-width="2.5"/>
+      <text x="30" y="81" text-anchor="middle" font-family="Fredoka,system-ui,sans-serif" font-weight="700" font-size="17" fill="#2a1240">${letter}</text>
+      <path d="${tank}" fill="none" stroke="#2a1240" stroke-width="3" stroke-linejoin="round"/>
+      <rect x="6" y="6" width="48" height="11" rx="4" fill="#2a1240"/><rect x="24" y="9" width="12" height="5" rx="2" fill="#fff" opacity=".85"/></svg>`;
+  }
+
+  // ---------- number stepper (themed, hold to repeat) ----------
+  function stepperHTML(v, min, max, step, label, attrs = "") {
+    // v/min/max are ml; the box works in the display unit
+    const oz = unit === "oz";
+    const dMin = oz ? 0.25 : min, dMax = oz ? Math.floor((max / OZ) * 4) / 4 : max, by = oz ? 0.25 : step;
+    return `<div class="stepper" data-min="${dMin}" data-max="${dMax}" data-stepby="${by}">
+      <button type="button" data-sd="-1" aria-label="Less">−</button>
+      <input type="number" inputmode="${oz ? "decimal" : "numeric"}" step="any" min="${dMin}" max="${dMax}" value="${toDisp(v)}" data-ml="${Math.round(v)}" aria-label="${esc(label)}" ${attrs}><span class="unit">${unit}</span>
+      <button type="button" data-sd="1" aria-label="More">+</button></div>`;
+  }
+  function stepOnce(btn) {
+    const box = btn.closest(".stepper"), inp = box.querySelector("input");
+    const min = +box.dataset.min, max = +box.dataset.max, by = +box.dataset.stepby, dir = +btn.dataset.sd;
+    let v = parseFloat(inp.value) || 0;
+    // snap to the step grid first so 12 -> 15 / 10, then move
+    v = dir > 0 ? Math.floor(v / by) * by + by : Math.ceil(v / by) * by - by;
+    inp.value = Math.max(min, Math.min(max, v));
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    syncStepper(box);
+  }
+  function syncStepper(box) {
+    const v = parseFloat(box.querySelector("input").value) || 0;
+    box.querySelector('[data-sd="-1"]').disabled = v <= +box.dataset.min;
+    box.querySelector('[data-sd="1"]').disabled = v >= +box.dataset.max;
+  }
+  // keep the real ml on the input whenever its shown value changes (capture: runs before other listeners)
+  document.addEventListener("input", (e) => {
+    const inp = e.target; if (!inp.closest?.(".stepper")) return;
+    const v = parseFloat(inp.value); if (v > 0) inp.dataset.ml = toMl(v);
+  }, true);
+  let holdT = null;
+  const stopHold = () => { clearTimeout(holdT); holdT = null; };
+  document.addEventListener("pointerdown", (e) => {
+    const b = e.target.closest(".stepper button"); if (!b || b.disabled) return;
+    e.preventDefault(); stepOnce(b);
+    let delay = 380;
+    const rep = () => { if (b.disabled) return stopHold(); stepOnce(b); delay = Math.max(70, delay * 0.8); holdT = setTimeout(rep, delay); };
+    holdT = setTimeout(rep, delay);
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => document.addEventListener(ev, stopHold));
+  document.addEventListener("change", (e) => {
+    const box = e.target.closest?.(".stepper"); if (!box) return;
+    const inp = box.querySelector("input");
+    const r = (x) => (unit === "oz" ? Math.round(x * 100) / 100 : Math.round(x));
+    inp.value = Math.max(+box.dataset.min, Math.min(+box.dataset.max, r(parseFloat(inp.value) || +box.dataset.min)));
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    syncStepper(box);
+  });
+
+  // ---------- api ----------
+  async function api(method, url, body) {
+    const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 && state?.admin && !url.startsWith("/api/admin/login")) { toast("Admin session ended. Sign in again.", true); reconnect(); }
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : (j.detail?.[0]?.msg || "Something went wrong"));
+    return j;
+  }
+  function toast(msg, err) {
+    const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (err ? " err" : "");
+    clearTimeout(t._h); t._h = setTimeout(() => (t.className = "toast"), 3200);
+  }
+  async function act(fn, ok) { try { const r = await fn(); if (ok) toast(ok); return r; } catch (e) { toast(e.message, true); } }
+
+  // ---------- websocket ----------
+  let sock = null;
+  function connect() {
+    sock = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    const me = sock; let ping;
+    me.onopen = () => { ping = setInterval(() => me.readyState === 1 && me.send("ping"), 25000); };
+    me.onmessage = (m) => {
+      const e = JSON.parse(m.data);
+      if (e.type === "state") { state = e; state.log = state.log || []; renderAll(); }
+      else if (!state) return;
+      else if (e.type === "status") { state.machine = e; renderLive(); }
+      else if (e.type === "log") { state.log.push(e); if (state.log.length > 200) state.log.shift(); renderLog(); }
+    };
+    me.onclose = () => { clearInterval(ping); if (sock === me) { setConn(false, "Server offline"); setTimeout(connect, 2000); } };
+  }
+  function reconnect() { const old = sock; sock = null; old && old.close(); connect(); }
+
+  // ---------- render: shared ----------
+  function setConn(on, text) { $("#conn").className = "conn " + (on ? "on" : "off"); $("#connText").textContent = text; }
+  const m = () => state.machine;
+  const canPour = () => m().connected && !BUSY.includes(m().phase);
+
+  function renderAll() {
+    document.body.classList.toggle("is-admin", !!state.admin);
+    $("#btnAdmin").classList.toggle("on", !!state.admin);
+    $("#btnAdminText").textContent = state.admin ? "Admin on" : "Admin";
+    if (!state.admin && ["bottles", "maint", "log"].includes(view)) show("drinks");
+    renderShelf(); renderWho(); renderDrinks(); renderLive(); renderLog();
+    const th = state.theme;
+    $("#themePill").classList.toggle("hidden", !th);
+    if (th) { $("#themePill").textContent = `Tonight: ${th.name}`; $("#themePill").style.setProperty("--c", th.color); }
+    if ($("#libDlg").open) loadLibrary();
+    if (!$("#view-mix").contains(document.activeElement)) renderMix();
+    if (state.admin) {
+      if (!$("#view-bottles").contains(document.activeElement)) renderBottles();
+      if (!$("#view-maint").contains(document.activeElement)) renderMaint();
+    }
+  }
+  function renderLive() {
+    const mm = m();
+    setConn(mm.connected, mm.connected ? "Connected" : "Offline");
+    $("#offlineNote").classList.toggle("hidden", mm.connected);
+    renderPour(); renderPumpStates(); renderDrinkButtons(); updateMixTotal(); updateMultiTotal();
+  }
+
+  // ---------- drinks ----------
+  function renderShelf() {
+    // no station drawings for guests: just how many drinks are ready, and a nudge if a station is due a clean
+    const ready = state.drinks.filter((d) => !d.missing.length).length;
+    $("#readyNote").innerHTML = ready ? `<b>${ready}</b> drink${ready > 1 ? "s" : ""} ready to pour` : "Nothing's ready yet";
+    const stale = STATIONS.filter((s) => state.stations[s]?.stale);
+    $("#staleNote").textContent = stale.length ? `Station ${stale.join(", ")} is due a clean. Fresh ingredients go off after a day.` : "";
+    $("#staleNote").classList.toggle("hidden", !stale.length);
+  }
+  function drinkSortKey(d) { return (d.missing.length ? 1 : 0); }
+  let page = 0;
+  const paged = () => document.body.classList.contains("kiosk");
+  function pageSize() {
+    const g = $("#drinkGrid"), w = g.clientWidth, h = g.clientHeight;
+    if (!w || !h) return { cols: 4, rows: 2 };
+    const gap = 12, minW = w < 560 ? 155 : 180, minH = h < 420 ? 150 : 190;
+    return { cols: Math.max(1, Math.floor((w + gap) / (minW + gap))), rows: Math.max(1, Math.floor((h + gap) / (minH + gap))) };
+  }
+  // a friendly note when there's nothing to pour: empty menu, empty stations, or nothing that matches
+  function menuNote() {
+    const loaded = STATIONS.filter((s) => state.stations[s]?.ingredient).length;
+    const ready = state.drinks.filter((d) => !d.missing.length).length;
+    const btn = (k, label) => `<button type="button" class="btn ${k === "themes" ? "go" : "quiet"} small" data-note="${k}">${label}</button>`;
+    if (!state.drinks.length) return {
+      title: "The bar's getting ready",
+      text: state.admin ? "There's nothing on the menu yet. Pick a party theme and the bar sets up the stations and menu for you, or add drinks from the library."
+        : "There's nothing on the menu yet. Ask whoever runs the bar to load some drinks. Check back soon!",
+      actions: state.admin ? btn("themes", "Plan a party theme") + btn("library", "Browse the drink library") : "" };
+    if (!loaded) return {
+      title: "Nothing's loaded yet",
+      text: state.admin ? "All six stations are empty, so no drinks can be poured. Fill the stations at the machine, then tell the bar what's in each one."
+        : "The stations are empty right now, so there's nothing to pour. Ask whoever runs the bar to fill them up.",
+      actions: state.admin ? btn("themes", "Plan a party theme") + btn("stations", "Fill the stations") : "" };
+    if (!ready) return {
+      title: "None of these can be made right now",
+      text: "What's loaded doesn't match any drink on the menu. You can still make something from what's there with Mix your own." + (state.admin ? " Or change the stations to suit the menu." : ""),
+      actions: btn("mix", "Mix your own") + (state.admin ? btn("themes", "Plan a party theme") : "") };
+    return null;
+  }
+  function renderMenuNote() {
+    const n = menuNote(), el = $("#menuNote");
+    el.classList.toggle("hidden", !n);
+    if (!n) return;
+    el.innerHTML = `<svg class="note-glass" viewBox="0 0 80 100" aria-hidden="true"><path d="M12 10h56l-9 82H21z" fill="#fff" stroke="#2a1240" stroke-width="4" stroke-linejoin="round"/><path d="M27 22l5 60" stroke="#2a1240" stroke-width="3" stroke-linecap="round" opacity=".35"/><circle cx="62" cy="14" r="9" fill="#8be04e" stroke="#2a1240" stroke-width="4"/></svg>
+      <div><h2>${esc(n.title)}</h2><p>${esc(n.text)}</p>${n.actions ? `<div class="note-actions">${n.actions}</div>` : ""}</div>`;
+  }
+  function renderDrinks() {
+    renderMenuNote();
+    const ds = [...state.drinks].sort((a, b) => drinkSortKey(a) - drinkSortKey(b));
+    let cards = ds.map((d) => {
+      const off = d.missing.length > 0;
+      const hs = handSummary(d), ings = d.ingredients.map((i) => i.ingredient).join(", ") + (hs ? ` + ${hs}` : "");
+      return `<button type="button" class="card ${off ? "off" : ""}" data-drink="${esc(d.id)}" style="--c:${esc(d.color)}">
+        <div class="card-top">${glassHTML(drinkLayers(d), { garnish: garnishFor(d) })}</div>
+        <div class="card-body"><h3>${esc(d.name)}</h3><div class="card-ings">${esc(ings)}</div>
+          <div class="card-foot">${off ? `<span class="need">Needs ${esc(d.missing[0])}${d.missing.length > 1 ? " +" + (d.missing.length - 1) : ""}</span>` : `<span>${fmt(d.total_ml * scale)}</span><span class="card-go">Make it</span>`}</div></div>
+      </button>`;
+    });
+    if (state.admin) cards.push(`<button type="button" class="card add" id="btnNewDrink"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>New drink</button>`);
+    const g = $("#drinkGrid"), pager = $("#pager");
+    if (!ds.length && !state.admin) cards = [];
+    if (paged()) {
+      const { cols, rows } = pageSize(), per = cols * rows, pages = Math.max(1, Math.ceil(cards.length / per));
+      page = Math.min(page, pages - 1);
+      g.style.gridTemplateColumns = `repeat(${cols},minmax(0,1fr))`;
+      g.style.gridTemplateRows = `repeat(${rows},minmax(0,1fr))`;
+      cards = cards.slice(page * per, page * per + per);
+      pager.innerHTML = pages > 1 ? `<button type="button" data-page="-1" aria-label="Previous page" ${page ? "" : "disabled"}>‹</button>
+        <span class="dots">${Array.from({ length: pages }, (_, i) => `<i class="${i === page ? "on" : ""}"></i>`).join("")}</span>
+        <button type="button" data-page="1" aria-label="Next page" ${page < pages - 1 ? "" : "disabled"}>›</button>` : "";
+      pager.classList.toggle("hidden", pages < 2);
+    } else {
+      g.style.gridTemplateColumns = g.style.gridTemplateRows = "";
+      pager.classList.add("hidden");
+    }
+    g.innerHTML = cards.join("");
+  }
+  function turnPage(d) { page = Math.max(0, page + d); renderDrinks(); }
+  // swipe the menu left/right in kiosk mode
+  let swipeX = null, swiped = false;
+  $("#drinkGrid").addEventListener("pointerdown", (e) => { swipeX = e.clientX; swiped = false; });
+  $("#drinkGrid").addEventListener("pointerup", (e) => {
+    if (swipeX === null || !paged()) return;
+    const dx = e.clientX - swipeX; swipeX = null;
+    if (Math.abs(dx) > 60) { swiped = true; turnPage(dx < 0 ? 1 : -1); }
+  });
+  $("#drinkGrid").addEventListener("click", (e) => { if (swiped) { e.stopPropagation(); e.preventDefault(); swiped = false; } }, true);
+  let resizeT;
+  window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => state && paged() && renderDrinks(), 120); });
+  function renderDrinkButtons() {
+    if (!openDrink) return;
+    const d = state.drinks.find((x) => x.id === openDrink);
+    if (d) $("#dMake").disabled = !canPour() || d.missing.length > 0;
+  }
+
+  // ---------- who chips ----------
+  const names = () => JSON.parse(localStorage.getItem("barsys.names") || "[]");
+  const who = () => localStorage.getItem("barsys.who") || "";
+  function setWho(n) {
+    localStorage.setItem("barsys.who", n);
+    if (n) { const list = [n, ...names().filter((x) => x !== n)].slice(0, 8); localStorage.setItem("barsys.names", JSON.stringify(list)); }
+    renderWho();
+  }
+  function renderWho() {
+    const cur = who(), list = names();
+    const wrap = $("#whoChips");
+    wrap.innerHTML = list.map((n) => `<button type="button" class="who-chip ${n === cur ? "on" : ""}" data-who="${esc(n)}">${esc(n)}</button>`).join("") +
+      `<button type="button" class="who-chip add" id="whoAdd">+ Name</button>`;
+  }
+
+  // ---------- drink detail ----------
+  function openDetail(id) {
+    const d = state.drinks.find((x) => x.id === id); if (!d) return;
+    openDrink = id;
+    $("#dGlass").style.setProperty("--c", d.color);
+    $("#dGlass").innerHTML = glassHTML(drinkLayers(d), { garnish: garnishFor(d) });
+    $("#dName").textContent = d.name;
+    $("#dDesc").textContent = d.description || "";
+    $("#dDesc").classList.toggle("hidden", !d.description);
+    const before = handOf(d, "before"), after = handOf(d, "after");
+    $("#dExtra").innerHTML = (before.length ? `<h4>While it mixes</h4><ul class="hand-list">${before.map(handLi).join("")}</ul>` : "")
+      + ((after.length || before.length) ? `<h4>To finish</h4><ul class="hand-list">${[{ item: "Pour", note: "Tip the mix from the cup into your glass" }, ...after].map(handLi).join("")}</ul>` : "")
+      + (d.extra ? `<p>${esc(d.extra)}</p>` : "");
+    $("#dExtra").classList.toggle("hidden", !before.length && !after.length && !d.extra);
+    fillDetail(d);
+    $("#dMissing").textContent = d.missing.length ? `Not on the bar right now: ${d.missing.join(", ")}` : "";
+    $("#dMissing").classList.toggle("hidden", !d.missing.length);
+    $("#dEdit").classList.toggle("hidden", !state.admin);
+    renderDrinkButtons();
+    $("#drinkDlg").showModal();
+  }
+  function fillDetail(d) {
+    const miss = new Set(d.missing.map(norm));
+    $("#dIngs").innerHTML = d.ingredients.map((i) => `<li class="${miss.has(norm(i.ingredient)) ? "miss" : ""}"><span class="sw" style="--lc:${ingColor(i.ingredient)}"></span>${esc(i.ingredient)}<span class="amt">${fmt(i.ml * scale)}</span></li>`).join("");
+    $$("#dSize button").forEach((b) => { const on = parseFloat(b.dataset.scale) === scale; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+    $("#dMake").textContent = `Make it · ${fmt(d.total_ml * scale)}`;
+  }
+
+  // ---------- pour overlay ----------
+  function jobLayers(job) {
+    if (!job) return [];
+    if (job.drink_id) {
+      const d = state.drinks.find((x) => x.id === job.drink_id);
+      if (d) return d.ingredients.map((i) => ({ station: stationOf(i.ingredient), color: ingColor(i.ingredient), ml: i.ml * (job.scale || 1) }));
+    }
+    if (job.portions) return job.portions.map((p) => ({ station: p.station, color: ingColor(state.stations[p.station]?.ingredient), ml: p.ml }));
+    return [{ station: null, color: "#ffffffcc", ml: 1 }];
+  }
+  function renderPour() {
+    const mm = m(), job = mm.job, phase = mm.phase;
+    const active = BUSY.includes(phase) || (END.includes(phase));
+    if (!active) { overlayOpen = false; $("#pour").classList.add("hidden"); $("#mini").classList.add("hidden"); lastJobKey = ""; return; }
+    const d = job?.drink_id ? state.drinks.find((x) => x.id === job.drink_id) : null;
+    const key = job ? JSON.stringify([job.name, job.who, job.drink_id, job.scale]) : lastJobKey;
+    const layers = jobLayers(job);
+    const pour = $("#pour");
+    if (key !== lastJobKey && job) {
+      lastJobKey = key;
+      pour.style.setProperty("--c", d?.color || "#ff4f8b");
+      $("#pourGlass").outerHTML = `<div id="pourGlass">${glassHTML(layers.map((l) => ({ color: l.color, h: 0 })), { cls: "huge", garnish: d ? garnishFor(d) : null })}</div>`;
+      pour._layers = layers;
+    }
+    const L = pour._layers || layers;
+    const total = L.reduce((a, l) => a + l.ml, 0) || 1;
+    const fullOf = (l) => Math.max(6, Math.min(88, (total / GLASS_ML) * 88)) * (l.ml / total);
+    const pumps = mm.pumps || {};
+    const anyPump = Object.values(pumps).some((v) => v !== "idle");
+    $$("#pourGlass .layer").forEach((el, i) => {
+      const l = L[i]; if (!l) return;
+      let h = 0, grow = false;
+      if (phase === "pouring") {
+        const st = l.station ? pumps[l.station] : null;
+        if (!anyPump) { h = fullOf(l); grow = true; }
+        else if (st === "done") h = fullOf(l);
+        else if (st === "active") { h = fullOf(l); grow = true; }
+      } else if (phase === "remove_glass" || phase === "done") h = fullOf(l);
+      else if (phase === "paused" || phase === "cancelled") h = parseFloat(el.style.height) || 0;
+      el.classList.toggle("grow", grow);
+      el.style.height = h + "%";
+    });
+    const name = job?.name || "Your drink", person = job?.who;
+    const titles = { waiting_glass: "Place the mixer cup", pouring: "Mixing…", paused: "Paused", remove_glass: "Ready! Lift the mixer cup", done: person ? `Cheers, ${person}!` : "Cheers!", cancelled: "Cancelled" };
+    const subs = { waiting_glass: "Set the mixer cup on the tray under the spout. It pours and stirs by itself.", pouring: "Leave the cup where it is until it's done.", paused: mm.status_text, remove_glass: "Pour it into your glass and enjoy.", done: "Enjoy your drink.", cancelled: "Nothing more will pour." };
+    $("#pourFor").textContent = person ? `${name} for ${person}` : name;
+    $("#pourTitle").textContent = titles[phase] || mm.status_text;
+    const jd = job?.drink_id && state.drinks.find((x) => x.id === job.drink_id);
+    const before = handOf(jd, "before").filter((h) => !TOOLS.test(h.item)), after = handOf(jd, "after").filter((h) => !TOOLS.test(h.item));
+    const finishing = phase === "remove_glass" || phase === "done";
+    const showHand = (phase === "waiting_glass" || phase === "pouring") ? before
+      : finishing ? [{ item: "Pour", note: before.length ? "Tip the mix from the cup into your glass" : "Tip the mix from the cup into a glass" }, ...after] : [];
+    if (before.length && phase === "waiting_glass") subs.waiting_glass = "Set the mixer cup on the tray. While it mixes, get your glass ready:";
+    if (before.length && phase === "pouring") subs.pouring = "While it mixes, get your glass ready:";
+    if (finishing && jd) subs[phase] = "Now finish it:";
+    $("#pourHand").innerHTML = showHand.map(handLi).join("");
+    $("#pourHand").classList.toggle("hidden", !showHand.length);
+    $("#pourSub").textContent = subs[phase] || "";
+    pour.classList.toggle("waiting", phase === "waiting_glass");
+    $("#pourStop").classList.toggle("hidden", !BUSY.includes(phase) || phase === "remove_glass");
+    $("#pourOk").classList.toggle("hidden", !END.includes(phase));
+    $("#pourOk").textContent = phase === "cancelled" ? "OK" : "Cheers!";
+    pour.classList.toggle("hidden", !overlayOpen);
+    $("#mini").classList.toggle("hidden", overlayOpen);
+    $("#miniText").textContent = `${person ? person + "'s " : ""}${name}: ${titles[phase] || mm.status_text}`;
+  }
+
+  // ---------- mix your own ----------
+  function rangeStyle(el, v, max, color) { el.style.setProperty("--p", (v / max) * 100 + "%"); el.style.setProperty("--lc", color); }
+  function renderMix() {
+    const max = Math.min(state.limits.station_ml, 150);
+    $("#mixList").innerHTML = STATIONS.map((s) => {
+      const ing = state.stations[s]?.ingredient, v = ing ? (mix[s] || 0) : 0, c = ingColor(ing);
+      return `<div class="mix-row ${ing ? "" : "empty"}" style="--lc:${c}"><div class="tag">${s}</div>
+        <div class="mid"><div class="nm">${esc(ing || "Empty station")}</div>
+        <input type="range" min="0" max="${max}" step="5" value="${v}" data-mix="${s}" aria-label="${esc(ing || s)} millilitres" ${ing ? "" : "disabled"}></div>
+        <div class="ml">${fmt(v)}</div></div>`;
+    }).join("");
+    $$("#mixList input[type=range]").forEach((el) => rangeStyle(el, +el.value, max, ingColor(state.stations[el.dataset.mix]?.ingredient)));
+    drawMixGlass(); updateMixTotal();
+  }
+  let lastMixTotal = 0;
+  function drawMixGlass() {
+    const box = $("#mixGlass");
+    if (!box.querySelector(".glass-wrap.live")) {   // build once: one layer per station, then only heights change
+      box.innerHTML = glassHTML(STATIONS.map(() => ({ color: "transparent", h: 0 })), { cls: "live" });
+      box.querySelector(".glass-liquid").insertAdjacentHTML("beforeend", `<div class="surface"></div>`);
+      box.querySelector(".glass-wrap").insertAdjacentHTML("beforeend", `<p class="glass-hint">Slide to start mixing</p>`);
+    }
+    const total = STATIONS.reduce((a, s) => a + (mix[s] || 0), 0);
+    const fill = Math.min(1, total / GLASS_ML) * 88;
+    const layers = box.querySelectorAll(".layer");
+    let top = null;
+    STATIONS.forEach((s, i) => {
+      const ml = mix[s] || 0, c = ingColor(state.stations[s]?.ingredient);
+      layers[i].style.setProperty("--lc", c);
+      layers[i].style.height = (total ? (ml / total) * fill : 0) + "%";
+      if (ml > 0) top = c;
+    });
+    const surf = box.querySelector(".surface");
+    surf.style.bottom = fill + "%";
+    surf.style.setProperty("--lc", top || "transparent");
+    surf.classList.toggle("hidden", !total);
+    box.querySelector(".glass-hint").classList.toggle("hidden", total > 0);
+    // a little slosh when the amount changes
+    const wrap = box.querySelector(".glass-wrap");
+    if (total !== lastMixTotal && !wrap.classList.contains("slosh")) {
+      wrap.classList.add(total > lastMixTotal ? "slosh" : "slosh");
+      wrap.addEventListener("animationend", () => wrap.classList.remove("slosh"), { once: true });
+    }
+    lastMixTotal = total;
+  }
+  function updateMixTotal() {
+    if (!state) return;
+    const t = STATIONS.reduce((a, s) => a + (mix[s] || 0), 0);
+    $("#mixTotal").textContent = fmt(t);
+    $("#btnMix").disabled = !t || !canPour() || t > state.limits.drink_ml;
+    $("#btnMix").textContent = t > state.limits.drink_ml ? `Max ${fmt(state.limits.drink_ml)}` : "Pour my mix";
+  }
+
+  // ---------- drink library (admin) ----------
+  let lib = null, libFilter = "ready";
+  async function loadLibrary() {
+    lib = await act(() => api("GET", "/api/library"));
+    if (lib) renderLibrary();
+  }
+  function renderLibrary() {
+    const ready = lib.drinks.filter((d) => !d.missing.length).length;
+    const chips = [["ready", `Ready now (${ready})`], ["all", `All (${lib.drinks.length})`], ...(lib.saved?.length ? [["saved", `Your recipes (${lib.saved.length})`]] : []), ["zero", "No alcohol"], ...lib.themes.map((t) => [t.id, t.name])];
+    $("#libFilter").innerHTML = chips.map(([k, l]) => `<button type="button" role="tab" data-libf="${k}" class="${k === libFilter ? "on" : ""}" aria-selected="${k === libFilter}">${esc(l)}</button>`).join("");
+    const th = lib.themes.find((t) => t.id === libFilter);
+    let list = lib.drinks;
+    if (libFilter === "ready") list = list.filter((d) => !d.missing.length);
+    else if (libFilter === "zero") list = list.filter((d) => d.zero_proof);
+    else if (libFilter === "saved") list = lib.saved || [];
+    else if (th) list = th.drinks.map((id) => lib.drinks.find((d) => d.id === id)).filter(Boolean);
+    $("#libList").innerHTML = list.length ? list.map((d) => {
+      const act = d.on_menu ? `<span class="tag-on">On the menu</span>`
+        : `<button type="button" class="btn go small" data-libadd="${esc(d.id)}">Add</button>`;
+      const status = d.missing.length ? `<span class="need">Needs ${esc(d.missing.join(", "))}</span>` : `<span class="ready">Ready to pour</span>`;
+      return `<div class="lib-row" style="--c:${esc(d.color)}"><div class="lib-glass">${glassHTML(drinkLayers(d), { garnish: garnishFor(d) })}</div>
+        <div class="lib-text"><b>${esc(d.name)}</b>${d.zero_proof ? ` <span class="zero">No alcohol</span>` : ""}
+          <span class="lib-ings">${d.ingredients.map((i) => `${esc(i.ingredient)} ${fmt(i.ml)}`).join(" · ")}</span>
+          ${handSummary(d) ? `<span class="lib-extra">By hand: ${esc(handSummary(d))}</span>` : ""}${status}</div>
+        <div class="lib-act">${act}</div></div>`;
+    }).join("") : `<div class="empty-state">Nothing here yet. ${libFilter === "ready" ? "Fill some stations, or pick a party theme." : ""}</div>`;
+  }
+
+  // ---------- party planner (admin) ----------
+  let plan = null, planTheme = null, planIds = null, planBusy = false, menuMode = "replace";
+  function renderThemes() {
+    if (!lib) return;
+    $("#themeGrid").innerHTML = lib.themes.map((t) => `<button type="button" class="theme-card ${t.id === planTheme ? "on" : ""}" data-theme="${t.id}" style="--c:${t.color}">
+      <b>${esc(t.name)}</b><span>${esc(t.tagline)}</span><em>${t.drinks.length} drinks</em></button>`).join("");
+  }
+  async function makePlan() {
+    if (planBusy) return; planBusy = true;
+    const theme = lib.themes.find((t) => t.id === planTheme);
+    const r = await act(() => api("POST", "/api/plan", { theme: planTheme, drink_ids: planIds }));
+    planBusy = false;
+    if (!r) return;
+    plan = r; renderPlan(theme);
+  }
+  function renderPlan(theme, applied) {
+    const out = $("#planOut");
+    if (!plan || !theme) { out.classList.add("hidden"); return; }
+    const byId = Object.fromEntries(plan.drinks.map((d) => [d.id, d]));
+    const changes = STATIONS.filter((s) => plan.stations[s].status === "new");
+    const head = applied
+      ? `<h3>Loaded! Now at the machine:</h3>`
+      : `<h3>These six stations make <span class="big">${plan.covered} of ${plan.total}</span> ${esc(theme.name)} drinks</h3>
+         <p class="sub">${changes.length ? `${changes.length} station${changes.length > 1 ? "s" : ""} to change.` : "Nothing to change: you're already set up for this."} Tap a drink to leave it out or bring it back.</p>`;
+    const st = STATIONS.map((s) => {
+      const x = plan.stations[s];
+      const tag = x.status === "new" ? (x.was ? `<em class="swap">Swap out ${esc(x.was)}</em>` : `<em class="new">Fill</em>`) : x.status === "keep" ? `<em class="keep">Keep</em>` : `<em>Not needed</em>`;
+      return `<div class="plan-st ${x.status}">${bottleSVG(s, x.ingredient)}<b>${esc(x.ingredient || "Empty")}</b>${tag}</div>`;
+    }).join("");
+    const todo = applied && changes.length ? `<ol class="todo">${changes.map((s) => {
+      const x = plan.stations[s];
+      return `<li><b>Station ${s}:</b> ${x.was ? `empty out ${esc(x.was)} and clean it, then ` : ""}fill with <b>${esc(x.ingredient)}</b>.</li>`;
+    }).join("")}</ol><p class="sub"><button type="button" class="linkish" data-help="h-empty">How to empty a station</button> · <button type="button" class="linkish" data-help="h-clean">How to clean one</button></p>` : applied ? `<p class="sub">No swaps needed. You're ready to pour.</p>` : "";
+    const chips = theme.drinks.map((id) => {
+      const d = byId[id], lname = lib.drinks.find((x) => x.id === id)?.name || id;
+      if (!d) return `<button type="button" class="pd out" data-pdrink="${id}">${esc(lname)}<small>left out</small></button>`;
+      return d.missing.length ? `<button type="button" class="pd miss" data-pdrink="${id}">${esc(d.name)}<small>needs ${esc(d.missing.join(", "))}</small></button>`
+        : `<button type="button" class="pd ok" data-pdrink="${id}">✓ ${esc(d.name)}</button>`;
+    }).join("");
+    out.innerHTML = `${head}<div class="plan-stations">${st}</div>${todo}
+      ${applied ? "" : `<div class="plan-drinks">${chips}</div>
+      <div class="seg two" role="radiogroup" aria-label="Menu">
+        <button type="button" role="radio" data-menumode="replace" class="${menuMode === "replace" ? "on" : ""}" aria-checked="${menuMode === "replace"}">Replace the menu</button>
+        <button type="button" role="radio" data-menumode="add" class="${menuMode === "add" ? "on" : ""}" aria-checked="${menuMode === "add"}">Add to the menu</button>
+      </div>
+      <p class="sub">${menuMode === "replace" ? "Only this theme's drinks will show. Your own recipes are kept in the drink library." : "Keeps what's on the menu now, and takes off library drinks these stations can't make."}</p>
+      <div class="row-end"><button type="button" class="btn quiet" id="planCancel">Cancel</button><button type="button" class="btn go" id="planApply">Load this menu</button></div>`}`;
+    out.classList.remove("hidden");
+  }
+  async function applyPlan() {
+    const theme = lib.themes.find((t) => t.id === planTheme);
+    const changes = STATIONS.filter((s) => plan.stations[s].status === "new");
+    if (changes.length && !(await ask({ title: `Load ${theme.name}?`, text: `This renames ${changes.length} station${changes.length > 1 ? "s" : ""} and ${menuMode === "replace" ? "replaces" : "updates"} the menu. You'll need to empty and refill ${changes.length > 1 ? "them" : "it"} at the machine.`, ok: "Load this menu" }))) return;
+    const r = await act(() => api("POST", "/api/plan/apply", { theme: planTheme, drink_ids: planIds, tidy: true, replace_menu: menuMode === "replace" }), `${theme.name} menu loaded`);
+    if (!r) return;
+    plan = r; renderPlan(theme, true);
+    toast(menuMode === "replace" ? `Fresh menu: ${r.added.length} drinks` : `${r.added.length} added to the menu${r.removed.length ? `, ${r.removed.length} taken off` : ""}`);
+  }
+
+  // ---------- stations (admin) ----------
+  function ago(ts) {
+    const h = (Date.now() / 1000 - ts) / 3600;
+    if (h < 1) return "less than an hour ago";
+    if (h < 24) return `${Math.floor(h)} hour${h >= 2 ? "s" : ""} ago`;
+    const d = Math.floor(h / 24); return `${d} day${d > 1 ? "s" : ""} ago`;
+  }
+  function bottleStatus(s) {
+    const st = state.stations[s] || {};
+    if (!st.ingredient) return `<p class="b-status">Empty</p>`;
+    const when = st.loaded_at ? `Loaded ${ago(st.loaded_at)}` : "";
+    if (st.stale) return `<p class="b-status warn">${esc(when)}. Fresh ingredient: clean this station and refill it. <button type="button" class="linkish" data-refilled="${s}">I've cleaned and refilled it</button></p>`;
+    return `<p class="b-status">${esc(when)}${st.perishable ? ". Fresh ingredient, clean within 24 hours" : ""}</p>`;
+  }
+  function renderBottles() {
+    $("#bottleList").innerHTML = STATIONS.map((s) => {
+      const ing = state.stations[s]?.ingredient || "";
+      return `<div class="bottle-row ${state.stations[s]?.stale ? "stale" : ""}">${bottleSVG(s, ing)}<label for="bot-${s}">Station ${s}
+        <input id="bot-${s}" data-bottle="${s}" data-ac value="${esc(ing)}" placeholder="Empty, tap to choose" autocomplete="off" autocapitalize="words" enterkeyhint="done" role="combobox" aria-expanded="false"></label>
+        ${bottleStatus(s)}</div>`;
+    }).join("");
+  }
+
+  // ---------- maintenance (admin) ----------
+  function renderMaint() {
+    const max = state.limits.station_ml, cap = state.limits.capacity_ml || 750;
+    $("#pumpGrid").innerHTML = STATIONS.map((s) => {
+      const ing = state.stations[s]?.ingredient, v = pumpMl[s] ?? 10;
+      return `<div class="pump" data-pump="${s}" style="--lc:${ingColor(ing)}">
+        <div class="pump-head"><div class="tag">${s}</div><div class="nm">${esc(ing || "Empty")}</div><span class="pstate">Idle</span></div>
+        <div class="pump-run">${stepperHTML(v, 1, cap, 5, `Pump ${s} millilitres`, `data-pump-ml="${s}"`)}
+          <button class="btn go" type="button" data-run="${s}">Run</button></div>
+        <div class="quick">${(unit === "oz" ? [0.25, 0.5, 1, 2].map((o) => Math.round(o * OZ)) : [2, 5, 15, 30, 60]).map((q) => `<button type="button" data-quick="${s}" data-ml="${q}">${fmt(q)}</button>`).join("")}<button type="button" class="drain" data-quick="${s}" data-ml="${cap}" title="A full station's worth: empties it">Drain</button></div>
+      </div>`;
+    }).join("");
+    $("#multiList").innerHTML = STATIONS.map((s) => {
+      const ing = state.stations[s]?.ingredient, v = multi[s] || 0;
+      return `<div class="mix-row" style="--lc:${ingColor(ing)}"><div class="tag">${s}</div>
+        <div class="mid"><div class="nm">${esc(ing || "Empty")}</div><input type="range" min="0" max="${Math.min(max, 150)}" step="1" value="${v}" data-multi="${s}" aria-label="Pump ${s} millilitres"></div>
+        <div class="ml">${fmt(v)}</div></div>`;
+    }).join("");
+    $$("#multiList input[type=range]").forEach((el) => rangeStyle(el, +el.value, Math.min(max, 150), ingColor(state.stations[el.dataset.multi]?.ingredient)));
+    $("#cmdGrid").innerHTML = (state.maint_commands || []).map((c) => `<button type="button" class="cmd" data-cmd="${esc(c.key)}"><b>${esc(c.label)}</b><i>${esc(c.help)}</i><span>${esc(c.command)}</span></button>`).join("") +
+      `<button type="button" class="cmd" data-reconnect="1"><b>Reconnect Bluetooth</b><i>Drops the link and connects again. Try this if the machine stops answering.</i><span>no command sent</span></button>`;
+    const chips = ["202", "227,406", "227,222", "208100", "227,1,10", "200,1,10,2,10,0,0,0,0,0,0,0,0,0,0", ...(state.maint_commands || []).map((c) => c.command)];
+    $("#chips").innerHTML = [...new Set(chips)].map((c) => `<button type="button" data-chip="${esc(c)}">${esc(c.length > 22 ? c.slice(0, 20) + "…" : c)}</button>`).join("");
+    $("#btnChangePin").classList.toggle("hidden", !!state.pin_from_env);
+    $("#wakeToggle").checked = wakeWanted();
+    $$("#pumpGrid .stepper").forEach(syncStepper);
+    renderPumpStates(); updateMultiTotal();
+  }
+  function renderPumpStates() {
+    if (!state?.admin) return;
+    const pumps = m().pumps || {}, on = m().connected;
+    $$("#pumpGrid .pump").forEach((el) => {
+      const st = pumps[el.dataset.pump] || "idle";
+      el.classList.toggle("active", st === "active"); el.classList.toggle("done", st === "done");
+      el.querySelector(".pstate").textContent = st === "active" ? "Running" : st === "done" ? "Finished" : "Idle";
+    });
+    $$("#view-maint [data-run], #rawForm button, #cmdGrid .cmd:not([data-reconnect]), #btnEstop").forEach((b) => (b.disabled = !on));
+  }
+  function updateMultiTotal() {
+    if (!state?.admin) return;
+    const t = STATIONS.reduce((a, s) => a + (multi[s] || 0), 0);
+    $("#multiTotal").textContent = fmt(t);
+    $("#btnMulti").disabled = !t || !m().connected || t > state.limits.drink_ml;
+  }
+  function renderLog() {
+    if (!state?.admin) return;
+    for (const el of [$("#log"), $("#maintLog")]) {
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      el.innerHTML = state.log.map((e) => {
+        const t = new Date(e.ts * 1000).toLocaleTimeString();
+        const arrow = e.dir === "tx" ? "→" : e.dir === "rx" ? "←" : "•";
+        return `<div class="${esc(e.dir)}">${t} ${arrow} ${esc(e.text)}${e.meaning ? "  (" + esc(e.meaning) + ")" : ""}</div>`;
+      }).join("");
+      if (atBottom) el.scrollTop = el.scrollHeight;
+    }
+  }
+
+  // ---------- recipe editor ----------
+  function ingRow(i = { ingredient: "", ml: 30 }) {
+    const d = document.createElement("div"); d.className = "e-ing";
+    d.innerHTML = `<input placeholder="Ingredient" data-ac value="${esc(i.ingredient)}" required maxlength="60" aria-label="Ingredient" autocomplete="off" autocapitalize="words" role="combobox" aria-expanded="false">
+      ${stepperHTML(i.ml, 1, state.limits.station_ml, 5, "Millilitres")}
+      <button type="button" class="x2" aria-label="Remove">×</button>`;
+    d.querySelector(".x2").onclick = () => d.remove();
+    $("#eIngs").appendChild(d);
+    syncStepper(d.querySelector(".stepper"));
+  }
+  function handRow(h = { item: "", note: "", when: "after" }, focus = false) {
+    const r = document.createElement("div"); r.className = "e-hand-row";
+    r.innerHTML = `<input class="h-item" placeholder="Ice, soda water, lime wedge…" maxlength="40" value="${esc(h.item)}" aria-label="By-hand ingredient">
+      <input class="h-note" placeholder="How much or what to do" maxlength="100" value="${esc(h.note || "")}" aria-label="Note">
+      <div class="seg tiny" role="radiogroup" aria-label="When">
+        <button type="button" role="radio" data-when="before" class="${h.when === "before" ? "on" : ""}">Before</button>
+        <button type="button" role="radio" data-when="after" class="${h.when !== "before" ? "on" : ""}">After</button></div>
+      <button type="button" class="x2" aria-label="Remove">×</button>`;
+    r.querySelector(".x2").onclick = () => r.remove();
+    r.querySelectorAll("[data-when]").forEach((b) => (b.onclick = () => r.querySelectorAll("[data-when]").forEach((x) => x.classList.toggle("on", x === b))));
+    $("#eHand").appendChild(r);
+    if (focus) r.querySelector(h.item ? ".h-note" : ".h-item").focus();
+  }
+  const HAND_PRESETS = {
+    rocks: [{ item: "Ice", note: "Fill your glass while it mixes", when: "before" }],
+    tall: [{ item: "Ice", note: "Fill a tall glass while it mixes", when: "before" }],
+    chill: [{ item: "Ice", note: "Chill your glass with ice and water while it mixes; tip it out before pouring", when: "before" }],
+    top: [{ item: "", note: "Top up", when: "after" }],
+    garnish: [{ item: "", note: "Garnish", when: "after" }],
+    blank: [{ item: "", note: "", when: "after" }],
+  };
+  function openEditor(d) {
+    editingId = d ? d.id : null;
+    editColor = d ? d.color : SWATCHES[Math.floor(Math.random() * SWATCHES.length)];
+    $("#eTitle").textContent = d ? "Edit drink" : "New drink";
+    $("#eName").value = d ? d.name : "";
+    $("#eDesc").value = d?.description || "";
+    $("#eExtra").value = d?.extra || "";
+    $("#eHand").innerHTML = "";
+    (d?.hand || []).forEach((h) => handRow(h));
+    $("#eIngs").innerHTML = "";
+    (d ? d.ingredients : [undefined, undefined]).forEach(ingRow);
+    renderSwatches();
+    $("#eDelete").classList.toggle("hidden", !d);
+    $("#editDlg").showModal();
+  }
+  function renderSwatches() {
+    const list = SWATCHES.includes(editColor) ? SWATCHES : [editColor, ...SWATCHES];
+    $("#eColors").innerHTML = list.map((c) => `<button type="button" data-color="${c}" style="--c:${c}" class="${c === editColor ? "on" : ""}" aria-label="Colour ${c}"></button>`).join("");
+  }
+
+  // ---------- PIN pad ----------
+  let pinMode = "login", pinBuf = "", pinFirst = "";
+  function openPin(mode) {
+    pinMode = mode; pinBuf = ""; pinFirst = "";
+    const copy = { login: ["Admin", "Enter the admin PIN"], setup: ["Set up admin", "Choose a PIN of 4 to 8 digits"], change: ["Change PIN", "Choose a new PIN"] }[mode];
+    $("#pinTitle").textContent = copy[0]; $("#pinSub").textContent = copy[1];
+    drawPin(); $("#pinDlg").showModal();
+  }
+  function drawPin() {
+    const n = Math.max(4, pinBuf.length);
+    $("#pinDots").innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < pinBuf.length ? "f" : ""}"></i>`).join("");
+  }
+  function pinShake(msg) {
+    $("#pinSub").textContent = msg; pinBuf = ""; drawPin();
+    const d = $("#pinDots"); d.classList.remove("shake"); void d.offsetWidth; d.classList.add("shake");
+  }
+  async function pinSubmit() {
+    if (pinBuf.length < 4) return pinShake("Use at least 4 digits");
+    if (pinMode === "login") {
+      try { await api("POST", "/api/admin/login", { pin: pinBuf }); $("#pinDlg").close(); toast("Admin unlocked"); reconnect(); }
+      catch (e) { pinShake(e.message); }
+      return;
+    }
+    if (!pinFirst) { pinFirst = pinBuf; pinBuf = ""; $("#pinSub").textContent = "Type it once more to confirm"; return drawPin(); }
+    if (pinFirst !== pinBuf) { pinFirst = ""; return pinShake("Those didn't match. Start again."); }
+    try {
+      await api("POST", pinMode === "setup" ? "/api/admin/setup" : "/api/admin/pin", { pin: pinBuf });
+      $("#pinDlg").close(); toast(pinMode === "setup" ? "Admin PIN set" : "PIN changed"); reconnect();
+    } catch (e) { pinShake(e.message); }
+  }
+  $("#pad").innerHTML = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "clear", "0", "enter"].map((k) =>
+    `<button type="button" data-k="${k}" class="${k === "enter" ? "enter" : k === "clear" ? "clear" : ""}">${k === "enter" ? "OK" : k === "clear" ? "Clear" : k}</button>`).join("");
+  $("#pad").onclick = (e) => {
+    const k = e.target.closest("button")?.dataset.k; if (!k) return;
+    if (k === "clear") pinBuf = ""; else if (k === "enter") return pinSubmit(); else if (pinBuf.length < 8) pinBuf += k;
+    drawPin();
+  };
+  $("#pinDlg").addEventListener("keydown", (e) => {
+    if (/^\d$/.test(e.key) && pinBuf.length < 8) { pinBuf += e.key; drawPin(); }
+    else if (e.key === "Backspace") { pinBuf = pinBuf.slice(0, -1); drawPin(); }
+    else if (e.key === "Enter") { e.preventDefault(); pinSubmit(); }
+  });
+
+  // ---------- views ----------
+  function show(v) {
+    if (v === "bottles" && state?.admin) { if (!lib) loadLibrary().then(renderThemes); else renderThemes(); }
+    view = v;
+    $$(".view").forEach((s) => s.classList.toggle("on", s.id === "view-" + v));
+    $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
+    if (v === "log") { const el = $("#log"); el.scrollTop = el.scrollHeight; }
+    window.scrollTo(0, 0);
+    if (v === "drinks" && state && paged()) requestAnimationFrame(renderDrinks);
+    if (v === "maint" && state?.admin) loadKeys();
+  }
+
+  // ---------- wake lock / kiosk ----------
+  const params = new URLSearchParams(location.search);
+  if (params.has("kiosk")) localStorage.setItem("barsys.kiosk", params.get("kiosk") === "0" ? "0" : "1");
+  const kiosk = localStorage.getItem("barsys.kiosk") === "1";
+  const wakeWanted = () => kiosk || localStorage.getItem("barsys.wake") === "1";
+  let wakeLock = null;
+  async function applyWake() {
+    try {
+      if (wakeWanted() && "wakeLock" in navigator && document.visibilityState === "visible" && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => (wakeLock = null));
+      } else if (!wakeWanted() && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch (e) { /* refused, e.g. battery saver */ }
+  }
+  document.addEventListener("visibilitychange", applyWake);
+  if (kiosk) {
+    document.body.classList.add("kiosk");
+    document.addEventListener("contextmenu", (e) => e.preventDefault());
+    let idle;
+    const resetIdle = () => {
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        if (state && BUSY.includes(m().phase)) return resetIdle();
+        $$("dialog[open]").forEach((d) => d.close()); page = 0; show("drinks");
+      }, 90000);
+    };
+    ["pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, resetIdle, { passive: true }));
+    resetIdle();
+  }
+  applyWake();
+
+  // ---------- events ----------
+  $("#nav").onclick = (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.view); };
+  $("#btnAdmin").onclick = () => {
+    if (state?.admin) return show("maint");
+    openPin(state && !state.admin_configured ? "setup" : "login");
+  };
+  $$("dialog [data-close]").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
+  $$("dialog").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
+  $("#drinkDlg").addEventListener("close", () => (openDrink = null));
+
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("button"); if (!t || !state) return;
+    if (t.dataset.sd && e.detail === 0) stepOnce(t);   // keyboard Enter/Space on a stepper button
+    else if (t.dataset.drink) openDetail(t.dataset.drink);
+    else if (t.id === "btnNewDrink") openEditor(null);
+    else if (t.dataset.who !== undefined && t.classList.contains("who-chip")) setWho(t.dataset.who === who() ? "" : t.dataset.who);
+    else if (t.id === "whoAdd") {
+      ask({ title: "Who's drinking?", text: "Add a name once and tap it next time.", ok: "Add", input: { placeholder: "Name" } })
+        .then((n) => { n = (n || "").slice(0, 30); if (n) setWho(n); });
+    }
+    else if (t.dataset.page) turnPage(+t.dataset.page);
+    else if (t.dataset.note === "themes") $("#btnThemes").click();
+    else if (t.dataset.note === "library") $("#btnLibrary").click();
+    else if (t.dataset.note === "stations") show("bottles");
+    else if (t.dataset.note === "mix") show("mix");
+    else if (t.dataset.drain) {
+      const s = t.dataset.drain, cap = state.limits.capacity_ml || 750;
+      act(() => api("POST", "/api/maint/pump", { station: s, ml: cap }), `Draining ${s}: put a jug on the tray`);
+    }
+    else if (t.dataset.hq) HAND_PRESETS[t.dataset.hq].forEach((h, i, a) => handRow({ ...h }, i === a.length - 1 && !h.item));
+    else if (t.dataset.menumode) { menuMode = t.dataset.menumode; renderPlan(lib.themes.find((x) => x.id === planTheme)); }
+    else if (t.dataset.revoke) {
+      const id = t.dataset.revoke;
+      ask({ title: `Revoke the key for ${t.dataset.name}?`, text: "Anything using it stops working straight away.", ok: "Revoke", danger: true })
+        .then((y) => y && act(async () => { await api("DELETE", `/api/keys/${id}`); $("#newKey").classList.add("hidden"); loadKeys(); }, "Key revoked"));
+    }
+    else if (t.dataset.libf) { libFilter = t.dataset.libf; renderLibrary(); }
+    else if (t.dataset.libadd) act(async () => { const r = await api("POST", "/api/library/add", { ids: [t.dataset.libadd] }); await loadLibrary(); return r; }, "Added to the menu");
+    else if (t.dataset.theme) { planTheme = t.dataset.theme; planIds = null; renderThemes(); makePlan(); }
+    else if (t.dataset.pdrink) {
+      const theme = lib.themes.find((x) => x.id === planTheme), id = t.dataset.pdrink;
+      const cur = planIds || [...theme.drinks];
+      planIds = cur.includes(id) ? cur.filter((x) => x !== id) : theme.drinks.filter((x) => x === id || cur.includes(x));
+      if (!planIds.length) { planIds = cur; return toast("Keep at least one drink", true); }
+      makePlan();
+    }
+    else if (t.id === "planApply") applyPlan();
+    else if (t.id === "planCancel") { plan = null; planTheme = null; planIds = null; renderThemes(); $("#planOut").classList.add("hidden"); }
+    else if (t.dataset.refilled) act(() => api("POST", `/api/stations/${t.dataset.refilled}/refilled`), `Station ${t.dataset.refilled} marked fresh`);
+    else if (t.dataset.help) { show("help"); setTimeout(() => document.getElementById(t.dataset.help)?.scrollIntoView({ behavior: "smooth", block: "start" }), 30); }
+    else if (t.dataset.color) { editColor = t.dataset.color; renderSwatches(); }
+    else if (t.dataset.run) {
+      const s = t.dataset.run, ml = +$(`[data-pump-ml="${s}"]`).dataset.ml;
+      if (!(ml > 0)) return toast("Enter an amount", true);
+      act(() => api("POST", "/api/maint/pump", { station: s, ml }), `Pump ${s}: ${fmt(ml)} sent`);
+    }
+    else if (t.dataset.quick) { const inp = $(`[data-pump-ml="${t.dataset.quick}"]`); inp.dataset.ml = t.dataset.ml; inp.value = toDisp(+t.dataset.ml); pumpMl[t.dataset.quick] = +t.dataset.ml; syncStepper(inp.closest(".stepper")); }
+    else if (t.dataset.cmd) act(() => api("POST", "/api/maint/command", { key: t.dataset.cmd }), "Sent");
+    else if (t.dataset.reconnect) act(() => api("POST", "/api/maint/reconnect"), "Reconnecting");
+    else if (t.dataset.chip) { $("#rawCmd").value = t.dataset.chip; $("#rawCmd").focus(); }
+  });
+
+  $("#dSize").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    scale = parseFloat(b.dataset.scale);
+    const d = state.drinks.find((x) => x.id === openDrink); if (d) fillDetail(d);
+    renderDrinks();
+  };
+  $("#dMake").onclick = async () => {
+    const id = openDrink; if (!id) return;
+    const r = await act(() => api("POST", `/api/pour/drink/${id}`, { scale, who: who() }));
+    if (r) { $("#drinkDlg").close(); overlayOpen = true; renderPour(); }
+  };
+  $("#dEdit").onclick = () => { const d = state.drinks.find((x) => x.id === openDrink); $("#drinkDlg").close(); openEditor(d); };
+
+  $("#pourStop").onclick = () => act(() => api("POST", "/api/cancel"), "Stopped");
+  $("#pourOk").onclick = () => { overlayOpen = false; act(() => api("POST", "/api/dismiss")); renderPour(); };
+  $("#pourHide").onclick = () => { overlayOpen = false; renderPour(); };
+  $("#mini").onclick = () => { overlayOpen = true; renderPour(); };
+
+  $("#mixList").addEventListener("input", (e) => {
+    const s = e.target.dataset.mix; if (!s) return;
+    mix[s] = parseInt(e.target.value, 10);
+    rangeStyle(e.target, mix[s], +e.target.max, ingColor(state.stations[s]?.ingredient));
+    e.target.closest(".mix-row").querySelector(".ml").textContent = fmt(mix[s]);
+    drawMixGlass(); updateMixTotal();
+  });
+  $("#btnMix").onclick = async () => {
+    const portions = STATIONS.filter((s) => mix[s] > 0).map((s) => ({ station: s, ml: mix[s] }));
+    const r = await act(() => api("POST", "/api/pour/custom", { portions, who: who(), name: $("#mixName").value.trim() || "Custom mix" }));
+    if (r) { overlayOpen = true; renderPour(); }
+  };
+  $("#btnMixClear").onclick = () => { STATIONS.forEach((s) => (mix[s] = 0)); renderMix(); };
+
+  $("#bottleList").addEventListener("change", (e) => {
+    const s = e.target.dataset.bottle; if (!s) return;
+    if (norm(e.target.value) === norm(state.stations[s]?.ingredient)) return;
+    act(() => api("PUT", `/api/stations/${s}`, { ingredient: e.target.value }), `Station ${s} saved`);
+  });
+  $("#bottleList").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
+
+  $("#pumpGrid").addEventListener("input", (e) => { const s = e.target.dataset.pumpMl; if (s) pumpMl[s] = +e.target.dataset.ml; });
+  $("#multiList").addEventListener("input", (e) => {
+    const s = e.target.dataset.multi; if (!s) return;
+    multi[s] = parseInt(e.target.value, 10);
+    rangeStyle(e.target, multi[s], +e.target.max, ingColor(state.stations[s]?.ingredient));
+    e.target.closest(".mix-row").querySelector(".ml").textContent = fmt(multi[s]);
+    updateMultiTotal();
+  });
+  $("#btnMulti").onclick = () => {
+    const portions = STATIONS.filter((s) => multi[s] > 0).map((s) => ({ station: s, ml: multi[s] }));
+    act(() => api("POST", "/api/maint/pour", { portions }), "Sent");
+  };
+  $("#btnEstop").onclick = () => act(async () => {
+    try { await api("POST", "/api/maint/command", { key: "stop" }); } finally { await api("POST", "/api/maint/command", { key: "reset" }); }
+  }, "Emergency stop sent");
+  $("#rawForm").onsubmit = (e) => {
+    e.preventDefault(); const c = $("#rawCmd").value.trim(); if (!c) return;
+    act(() => api("POST", "/api/maint/raw", { command: c })); $("#rawCmd").value = "";
+  };
+  $("#wakeToggle").onchange = (e) => { localStorage.setItem("barsys.wake", e.target.checked ? "1" : "0"); applyWake(); };
+  $("#btnFull").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
+  $("#btnChangePin").onclick = () => openPin("change");
+  $("#btnLogout").onclick = async () => { await act(() => api("POST", "/api/admin/logout"), "Signed out"); show("drinks"); reconnect(); };
+
+  $("#editForm").onsubmit = (e) => {
+    e.preventDefault();
+    const ingredients = $$("#eIngs .e-ing").map((r) => { const [n, q] = r.querySelectorAll("input"); return { ingredient: n.value.trim(), ml: +q.dataset.ml }; }).filter((i) => i.ingredient && i.ml > 0);
+    if (!ingredients.length) return toast("Add at least one ingredient", true);
+    const prev = editingId && state.drinks.find((x) => x.id === editingId);
+    const hand = $$("#eHand .e-hand-row").map((r) => ({ item: r.querySelector(".h-item").value.trim(), note: r.querySelector(".h-note").value.trim(), when: r.querySelector("[data-when].on")?.dataset.when || "after" })).filter((h) => h.item);
+    const body = { name: $("#eName").value.trim(), description: $("#eDesc").value.trim(), extra: $("#eExtra").value.trim(), hand, source: prev?.source || "", color: editColor, ingredients };
+    act(async () => { await api(editingId ? "PUT" : "POST", editingId ? `/api/drinks/${editingId}` : "/api/drinks", body); $("#editDlg").close(); }, "Saved");
+  };
+  $("#eAdd").onclick = () => ingRow();
+  $("#eDelete").onclick = async () => {
+    if (!editingId || !(await ask({ title: "Delete this drink?", text: "It goes for everyone. Built-in drinks can be added back from the library.", ok: "Delete", danger: true }))) return;
+    act(async () => { await api("DELETE", `/api/drinks/${editingId}`); $("#editDlg").close(); }, "Deleted");
+  };
+
+  $("#btnUnit").onclick = () => setUnit(unit === "ml" ? "oz" : "ml");
+  $("#btnLibrary").onclick = async () => { await loadLibrary(); if (lib) { if (!lib.drinks.some((d) => !d.missing.length)) libFilter = "all"; renderLibrary(); $("#libDlg").showModal(); } };
+  $("#btnUnload").onclick = async () => {
+    const loaded = STATIONS.filter((s) => state.stations[s]?.ingredient);
+    if (!(await ask({ title: "Unload everything?", danger: true, ok: "Unload everything",
+      text: `All six stations are marked empty${loaded.length ? ` (${loaded.length} have something in them now)` : ""}, the theme ends, and every drink comes off the menu. Your own recipes are kept in the drink library. You'll still need to drain the stations at the machine.` }))) return;
+    const r = await act(() => api("POST", "/api/unload", { clear_menu: true }), "Everything unloaded");
+    if (!r) return;
+    page = 0;
+    const was = Object.entries(r.was);
+    $("#unloadTodo").innerHTML = was.length ? `<h3>Now drain them at the machine</h3>
+      <p class="sub">Put a big jug on the tray, tap <b>Drain</b>, and tap <b>Emergency stop</b> in Maintenance once only air comes out. Then <button type="button" class="linkish" data-help="h-clean">clean each station</button>.</p>
+      <ol class="todo">${was.map(([s, ing]) => `<li><b>Station ${s}</b> had ${esc(ing)} <button type="button" class="btn quiet small" data-drain="${s}">Drain ${s}</button></li>`).join("")}</ol>`
+      : `<h3>All clear</h3><p class="sub">Nothing was loaded, so there's nothing to drain.</p>`;
+    $("#unloadTodo").classList.remove("hidden");
+  };
+  $("#btnClearMenu").onclick = async () => {
+    if (!(await ask({ title: "Clear the whole menu?", text: "Every drink comes off the main screen. Built-in drinks can be added back from the library, and your own recipes are kept under Your recipes.", ok: "Clear the menu", danger: true }))) return;
+    act(async () => { const r = await api("POST", "/api/menu/clear"); page = 0; return r; }, "Menu cleared");
+  };
+  $("#btnThemes").onclick = async () => { show("bottles"); setTimeout(() => $("#planner").scrollIntoView({ behavior: "smooth" }), 30); };
+  setUnit(unit);
+
+  $$(".origin-url").forEach((el) => (el.textContent = location.origin + (el.dataset.suffix || "")));
+
+  // ---------- API keys (admin, PIN session) ----------
+  const when = (ts) => (ts ? new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "never");
+  async function loadKeys() {
+    let keys;
+    try { keys = await api("GET", "/api/keys"); } catch { return; }
+    $("#keyList").innerHTML = keys.length ? keys.map((k) => `<div class="key-row"><div><b>${esc(k.name)}</b> <code>${esc(k.hint)}</code><span>Created ${when(k.created)} · last used ${when(k.last_used)}</span></div>
+      <button type="button" class="btn danger-quiet small" data-revoke="${esc(k.id)}" data-name="${esc(k.name)}">Revoke</button></div>`).join("")
+      : `<p class="sub">No keys yet.</p>`;
+  }
+  $("#keyForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await act(() => api("POST", "/api/keys", { name: $("#keyName").value.trim() }));
+    if (!r) return;
+    $("#keyName").value = "";
+    $("#newKey").innerHTML = `<b>Key for ${esc(r.name)}. Copy it now: it won't be shown again.</b>
+      <div class="row-end"><input id="newKeyText" class="mono grow" readonly value="${esc(r.token)}"><button type="button" class="btn go small" id="copyKey">Copy</button></div>`;
+    $("#newKey").classList.remove("hidden");
+    loadKeys();
+  };
+  $("#newKey").addEventListener("click", async (e) => {
+    if (e.target.id !== "copyKey") return;
+    const inp = $("#newKeyText");
+    try { await navigator.clipboard.writeText(inp.value); toast("Copied"); }
+    catch { inp.select(); document.execCommand("copy"); toast("Copied"); }
+  });
+
+  // show this server's real address in the kiosk instructions
+  $$("#kioskUrl").forEach((el) => (el.textContent = `${location.origin}/?kiosk=1`));
+
+  // deep links: /#help, /#mix, /#help/h-clean
+  const [hv, hs] = location.hash.slice(1).split("/");
+  if (["drinks", "mix", "help"].includes(hv)) { show(hv); if (hs) setTimeout(() => document.getElementById(hs)?.scrollIntoView(), 50); }
+
+  connect();
+}

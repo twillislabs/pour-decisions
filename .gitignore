@@ -1,0 +1,14 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Local settings and runtime data (PIN hash, API key hashes, menu)
+.env
+data/
+*.tmp
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store

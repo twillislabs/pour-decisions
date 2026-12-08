@@ -1,0 +1,22 @@
+# Run on a host whose Bluetooth adapter is within ~10 m of the Barsys.
+# BLE goes through the host's BlueZ daemon via the system D-Bus socket.
+services:
+  barsys:
+    build: .
+    container_name: barsys
+    restart: unless-stopped
+    security_opt:
+      - apparmor=unconfined   # Docker's default AppArmor profile blocks D-Bus calls to BlueZ
+    ports:
+      - "${BARSYS_PORT:-8420}:8000"
+    volumes:
+      - ./data:/data
+      - /run/dbus:/run/dbus:ro
+    environment:
+      BARSYS_ADDRESS: ${BARSYS_ADDRESS:-}          # e.g. AA:BB:CC:DD:EE:FF; blank = auto-discover by name
+      BARSYS_MAX_DRINK_ML: ${BARSYS_MAX_DRINK_ML:-350}
+      BARSYS_STATION_CAPACITY_ML: ${BARSYS_STATION_CAPACITY_ML:-750}
+      BARSYS_MAX_STATION_ML: ${BARSYS_MAX_STATION_ML:-200}
+      BARSYS_ADMIN_PIN: ${BARSYS_ADMIN_PIN:-}      # optional; blank = set the PIN from the web page on first use
+      BARSYS_SECURE_COOKIE: ${BARSYS_SECURE_COOKIE:-0}  # 1 when served over https (e.g. behind nginx)
+      TZ: ${TZ:-America/New_York}
