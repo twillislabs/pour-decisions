@@ -20,6 +20,7 @@ class MockBarsysClient(BarsysClient):
     def __init__(self) -> None:
         super().__init__(address=DEMO_ADDRESS)
         self._job_task: asyncio.Task | None = None
+        self._job_kind = "drink"
         self._up = False
 
     @property
@@ -73,7 +74,10 @@ class MockBarsysClient(BarsysClient):
             await self._status()
             await asyncio.sleep(max(ml / ML_PER_SECOND, 0.6))
             self.pumps[station] = "done"
-        await self._step(p.Phase.REMOVE_GLASS, "Take your glass", 1.5)
+        self.cup_used = "drink" if self._job_kind == "drink" else "pump"
+        if self._job_kind == "drink":   # the real machine waits for the glass to be lifted
+            await self._step(p.Phase.REMOVE_GLASS, "Take your glass", 1.5)
+            self.cup_used = None
         self.active_job = None
         self.phase, self.status_text = p.Phase.DONE, "Enjoy!"
         await self._status()
@@ -82,15 +86,19 @@ class MockBarsysClient(BarsysClient):
         await self.send(p.build_pour(portions))
         self.pumps = {s: "idle" for s in p.STATIONS}
         self.active_job = job
+        self._job_kind = "drink"
         self._play([(s.upper(), ml) for s, ml in portions])
 
     async def flush(self, station: str, ml: float, job: dict) -> None:
         await self.send(p.build_flush(station, ml))
         self.pumps = {s: "idle" for s in p.STATIONS}
         self.active_job = job
+        self._job_kind = "pump"
         self._play([(station.upper(), ml)])
 
     async def cancel(self) -> None:
+        if self._poured_anything():
+            self.cup_used = "stopped"
         if self._job_task:
             self._job_task.cancel()
         self.pumps = {s: "idle" for s in p.STATIONS}

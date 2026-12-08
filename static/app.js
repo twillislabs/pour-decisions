@@ -315,7 +315,7 @@
     const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: body ? JSON.stringify(body) : undefined });
     const j = await r.json().catch(() => ({}));
     if (r.status === 401 && state?.admin && !url.startsWith("/api/admin/login")) { toast("Admin session ended. Sign in again.", true); reconnect(); }
-    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : (j.detail?.[0]?.msg || "Something went wrong"));
+    if (!r.ok) throw Object.assign(new Error(typeof j.detail === "string" ? j.detail : (j.detail?.[0]?.msg || "Something went wrong")), { status: r.status });
     return j;
   }
   function toast(msg, err) {
@@ -323,6 +323,14 @@
     clearTimeout(t._h); t._h = setTimeout(() => (t.className = "toast"), 3200);
   }
   async function act(fn, ok) { try { const r = await fn(); if (ok) toast(ok); return r; } catch (e) { toast(e.message, true); } }
+  // A pour that may hit "used cup on the tray" (428): ask the person to swap it, then send again.
+  async function pourWithCup(send) {
+    try { return await send(false); } catch (e) {
+      if (e.status !== 428) throw e;
+      if (!(await ask({ title: "Swap the cup first", text: e.message.replace(/ Swap it.*$/, "") + " The machine pours as soon as it senses a cup, full or not, so take that one off and put an empty one down.", ok: "An empty cup is on the tray" }))) return null;
+      return send(true);
+    }
+  }
 
   // ---------- websocket ----------
   let sock = null;
@@ -576,10 +584,20 @@
     if (job.portions) return job.portions.map((p) => ({ station: p.station, color: ingColor(state.stations[p.station]?.ingredient), ml: p.ml }));
     return [{ station: null, color: "#ffffffcc", ml: 1 }];
   }
+  // The machine forgets the job when it finishes, so remember whether the last one was maintenance.
+  let maintJob = false, maintDismiss = null;
   function renderPour() {
     const mm = m(), job = mm.job, phase = mm.phase;
+    if (job) maintJob = job.who === "maintenance";
     const active = BUSY.includes(phase) || (END.includes(phase));
-    if (!active) { overlayOpen = false; $("#pour").classList.add("hidden"); $("#mini").classList.add("hidden"); lastJobKey = ""; return; }
+    renderCup(active && !maintJob);
+    if (!active || maintJob) {
+      overlayOpen = false; $("#pour").classList.add("hidden"); $("#mini").classList.add("hidden"); lastJobKey = "";
+      // Pump runs report on the Maintenance page; once finished, clear them so guests never see them.
+      if (active && maintJob && END.includes(phase) && !maintDismiss)
+        maintDismiss = setTimeout(() => { maintDismiss = null; api("POST", "/api/dismiss").catch(() => {}); }, 2500);
+      return;
+    }
     const d = job?.drink_id ? state.drinks.find((x) => x.id === job.drink_id) : null;
     const key = job ? JSON.stringify([job.name, job.who, job.drink_id, job.scale]) : lastJobKey;
     const layers = jobLayers(job);
@@ -628,10 +646,20 @@
     $("#pourStop").classList.toggle("hidden", !BUSY.includes(phase) || phase === "remove_glass");
     $("#pourOk").classList.toggle("hidden", !END.includes(phase));
     $("#pourOk").textContent = phase === "cancelled" ? "OK" : "Cheers!";
+    if (phase === "cancelled" && mm.cup_used) $("#pourSub").textContent = "Take the cup off the tray before the next drink.";
     pour.classList.toggle("hidden", !overlayOpen);
     $("#mini").classList.toggle("hidden", overlayOpen);
     $("#miniText").textContent = `${person ? person + "'s " : ""}${name}: ${titles[phase] || mm.status_text}`;
   }
+
+  // ---------- used cup on the tray ----------
+  const CUP_TEXT = { drink: "A finished drink is on the tray.", pump: "The cup from the last pump run is on the tray.", stopped: "The cup from a stopped pour is on the tray." };
+  function renderCup(busyShown) {
+    const c = m().cup_used, show = !!c && !busyShown && !BUSY.includes(m().phase);
+    $("#cupBar").classList.toggle("hidden", !show);
+    if (show) $("#cupText").textContent = `${CUP_TEXT[c] || "There may be a used cup on the tray."} Swap it for an empty one before the next pour.`;
+  }
+  $("#cupOk").onclick = () => act(() => api("POST", "/api/cup/ready"), "Thanks! Ready for the next one.");
 
   // ---------- mix your own ----------
   function rangeStyle(el, v, max, color) { el.style.setProperty("--p", (v / max) * 100 + "%"); el.style.setProperty("--lc", color); }
@@ -1410,7 +1438,7 @@
     else if (t.dataset.note === "mix") show("mix");
     else if (t.dataset.drain) {
       const s = t.dataset.drain, cap = state.limits.capacity_ml || 750;
-      act(() => api("POST", "/api/maint/pump", { station: s, ml: cap }), `Draining ${s}: put a jug on the tray`);
+      act(() => pourWithCup((cup) => api("POST", "/api/maint/pump", { station: s, ml: cap, cup_ready: cup })).then((r) => (r && toast(`Draining ${s}: put a jug on the tray`), r)));
     }
     else if (t.dataset.hq) HAND_PRESETS[t.dataset.hq].forEach((h, i, a) => handRow({ ...h }, i === a.length - 1 && !h.item));
     else if (t.dataset.menumode) { menuMode = t.dataset.menumode; renderPlan(curTheme()); }
@@ -1437,7 +1465,7 @@
     else if (t.dataset.run) {
       const s = t.dataset.run, ml = +$(`[data-pump-ml="${s}"]`).dataset.ml;
       if (!(ml > 0)) return toast("Enter an amount", true);
-      act(() => api("POST", "/api/maint/pump", { station: s, ml }), `Pump ${s}: ${fmt(ml)} sent`);
+      act(() => pourWithCup((cup) => api("POST", "/api/maint/pump", { station: s, ml, cup_ready: cup })).then((r) => (r && toast(`Pump ${s}: ${fmt(ml)} sent`), r)));
     }
     else if (t.dataset.quick) { const inp = $(`[data-pump-ml="${t.dataset.quick}"]`); inp.dataset.ml = t.dataset.ml; inp.value = toDisp(+t.dataset.ml); pumpMl[t.dataset.quick] = +t.dataset.ml; syncStepper(inp.closest(".stepper")); }
     else if (t.dataset.cmd) act(() => api("POST", "/api/maint/command", { key: t.dataset.cmd }), "Sent");
@@ -1453,7 +1481,7 @@
   };
   $("#dMake").onclick = async () => {
     const id = openDrink; if (!id) return;
-    const r = await act(() => api("POST", `/api/pour/drink/${id}`, { scale, who: who() }));
+    const r = await act(() => pourWithCup((cup) => api("POST", `/api/pour/drink/${id}`, { scale, who: who(), cup_ready: cup })));
     if (r) { $("#drinkDlg").close(); overlayOpen = true; renderPour(); setWho(""); }
   };
   $("#dEdit").onclick = () => { const d = state.drinks.find((x) => x.id === openDrink); $("#drinkDlg").close(); openEditor(d); };
@@ -1472,7 +1500,7 @@
   });
   $("#btnMix").onclick = async () => {
     const portions = STATIONS.filter((s) => mix[s] > 0).map((s) => ({ station: s, ml: mix[s] }));
-    const r = await act(() => api("POST", "/api/pour/custom", { portions, who: who(), name: $("#mixName").value.trim() || "Custom mix" }));
+    const r = await act(() => pourWithCup((cup) => api("POST", "/api/pour/custom", { portions, who: who(), name: $("#mixName").value.trim() || "Custom mix", cup_ready: cup })));
     if (r) { overlayOpen = true; renderPour(); setWho(""); }
   };
   $("#btnMixClear").onclick = () => { STATIONS.forEach((s) => (mix[s] = 0)); renderMix(); };
@@ -1494,7 +1522,7 @@
   });
   $("#btnMulti").onclick = () => {
     const portions = STATIONS.filter((s) => multi[s] > 0).map((s) => ({ station: s, ml: multi[s] }));
-    act(() => api("POST", "/api/maint/pour", { portions }), "Sent");
+    act(() => pourWithCup((cup) => api("POST", "/api/maint/pour", { portions, cup_ready: cup })).then((r) => (r && toast("Sent"), r)));
   };
   $("#btnEstop").onclick = () => act(async () => {
     try { await api("POST", "/api/maint/command", { key: "stop" }); } finally { await api("POST", "/api/maint/command", { key: "reset" }); }

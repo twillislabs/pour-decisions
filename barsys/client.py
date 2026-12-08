@@ -44,6 +44,11 @@ class BarsysClient:
         self.status_text = "Not connected"
         self.active_job: dict | None = None
         self.pumps: dict[str, str] = {s: "idle" for s in p.STATIONS}   # idle | active | done
+        # Why a used cup may be on the tray ("drink" | "pump" | "stopped"), or None if it's clear.
+        # The machine pours as soon as it senses anything on the tray, full or not, so a new pour
+        # must wait until someone confirms the cup was swapped (or the machine reports it lifted).
+        self.cup_used: str | None = None
+        self._cancelling = False   # after a reset the machine replays old messages; ignore them
         self.log: deque[dict] = deque(maxlen=200)
 
     # ---- events --------------------------------------------------------------
@@ -79,7 +84,17 @@ class BarsysClient:
             "status_text": self.status_text,
             "job": self.active_job,
             "pumps": self.pumps,
+            "cup_used": self.cup_used,
         }
+
+    def _poured_anything(self) -> bool:
+        return any(v != "idle" for v in self.pumps.values()) or self.phase in (p.Phase.POURING, p.Phase.PAUSED)
+
+    async def cup_swapped(self) -> None:
+        """Someone confirmed an empty cup is on the tray."""
+        if self.cup_used:
+            self.cup_used = None
+            await self._status()
 
     @property
     def connected(self) -> bool:
@@ -232,6 +247,13 @@ class BarsysClient:
         if text in ("DATA Flushed", "202,401", "202,409"):
             self.pumps = {s: "idle" for s in p.STATIONS}
             await self._status()
+        # What the machine tells us about the tray.
+        if text in ("221,402", "221,405"):          # drink ready, lift the glass
+            self.cup_used = "drink"
+        elif text in ("221,401", "217,402"):        # glass lifted / asks for an empty one: tray is clear
+            self.cup_used = None
+        elif text.startswith("227,") and text.endswith(",401") and p.station_event(text):
+            self.cup_used = "pump"                  # a maintenance pump run finished into the cup
         if self._cancelling:
             # After 202 the machine replays glass/remove/flush messages; keep showing "cancelled".
             if text in ("DATA Flushed", "200,401"):
@@ -278,6 +300,9 @@ class BarsysClient:
         await self._status()
 
     async def cancel(self) -> None:
+        if self._poured_anything():
+            self.cup_used = "stopped"
+        self.pumps = {s: "idle" for s in p.STATIONS}   # the machine's replay after a reset is ignored
         self._cancelling = True
         await self.send(p.CMD_CANCEL_RESET)
         asyncio.get_running_loop().call_later(10, self._end_cancel)
@@ -294,6 +319,7 @@ class BarsysClient:
 
     async def reset_idle(self) -> None:
         self.active_job = None
+        self.pumps = {s: "idle" for s in p.STATIONS}
         self.phase = p.Phase.IDLE
         self.status_text = "Ready" if self.connected else "Not connected"
         await self._status()
