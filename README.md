@@ -39,6 +39,8 @@ mixer cup on the tray, and the machine does the rest.
   plus your own. Edited a built-in? One tap puts the original back.
 - **"What can I make with…"** List what's in the cupboard and it shows every drink those make, the
   ones you're one bottle short of, and which single extra ingredient would unlock the most.
+- **Dark by default.** Easy on the eyes in a dim room. Any screen can flip to light with the sun/moon
+  button, or follow the device.
 - **Kiosk mode.** No scrolling, swipe between pages, the screen stays awake, and it wanders back to
   the menu when nobody's touching it. Made for a wall tablet or a Raspberry Pi with a touchscreen.
 - **Admin behind a PIN.** Stations, recipes, maintenance (run pumps, drain, calibrate, raw

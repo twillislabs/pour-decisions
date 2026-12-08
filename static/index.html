@@ -5,8 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Pour Decisions</title>
 <meta name="claude:search" content="A touch-friendly home bar menu for a Barsys 360 cocktail machine. Guests tap a drink card or mix their own from the six loaded stations, then watch a big glass fill up while the machine pours. Bright party colours, drawn layered glasses and bottles, with a PIN-locked admin area for bottle setup, recipes and manual pump control. Like a self-service kiosk or bar menu app.">
-<meta name="theme-color" content="#ffd23f" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1d0f2e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#1d0f2e" id="metaTheme">
+<script>
+  // Dark unless this screen chose otherwise ("light", or "system" to follow the device). Set before
+  // the page paints, so there's no flash of the wrong colours.
+  (function () {
+    var t = localStorage.getItem("pd.theme") || "dark";
+    if (t !== "system") document.documentElement.dataset.theme = t;
+  })();
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pour Decisions">
@@ -26,6 +33,7 @@
   </div>
   <div class="top-right">
     <button id="btnUnit" class="chip-btn unit-btn" type="button" aria-label="Switch between millilitres and ounces"><span data-u="ml">ml</span><span data-u="oz">oz</span></button>
+    <button id="btnTheme" class="chip-btn icon-btn" type="button" aria-label="Switch to light mode" title="Light or dark"><svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
     <span id="conn" class="conn off" role="status"><span class="dot"></span><span id="connText">Connecting</span></span>
     <button id="btnAdmin" class="chip-btn" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
@@ -475,6 +483,8 @@
 
       <h3>This screen</h3>
       <div class="settings">
+        <div class="unit-default"><span>Appearance</span>
+          <div class="seg three tiny-seg" id="themeSeg"><button type="button" data-themepick="dark">Dark</button><button type="button" data-themepick="light">Light</button><button type="button" data-themepick="system">Match device</button></div></div>
         <label class="switch"><input type="checkbox" id="wakeToggle"><span>Keep this screen on (good for a wall tablet)</span></label>
         <button id="btnFull" class="btn quiet" type="button">Full screen</button>
         <button id="btnChangePin" class="btn quiet" type="button">Change admin PIN</button>

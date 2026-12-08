@@ -19,6 +19,23 @@
   let lastJobKey = "";
   const mix = {}, multi = {}, pumpMl = {};
 
+  // ---------- appearance: dark by default, per screen ----------
+  const themePref = () => localStorage.getItem("pd.theme") || "dark";
+  const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  function setTheme(t) {
+    localStorage.setItem("pd.theme", t);
+    if (t === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    paintTheme();
+  }
+  function paintTheme() {
+    const dark = isDark();
+    $("#metaTheme").setAttribute("content", dark ? "#1d0f2e" : "#ffd23f");
+    $("#btnTheme").classList.toggle("is-dark", dark);
+    $("#btnTheme").setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+    $$("#themeSeg [data-themepick]").forEach((b) => b.classList.toggle("on", b.dataset.themepick === themePref()));
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTheme);
+
   // ---------- units: everything is stored and sent in ml; oz is display only ----------
   const OZ = 29.5735;
   // Each screen follows the bar's default (Maintenance → This bar) until someone taps the ml/oz switch on it.
@@ -1163,6 +1180,7 @@
     else if (t.dataset.tadd) { tIds.push(t.dataset.tadd); renderThemeEditor(); }
     else if (t.dataset.tdrop !== undefined) { tIds.splice(+t.dataset.tdrop, 1); renderThemeEditor(); }
     else if (t.dataset.tup !== undefined) { const n = +t.dataset.tup; [tIds[n - 1], tIds[n]] = [tIds[n], tIds[n - 1]]; renderThemeEditor(); }
+    else if (t.dataset.themepick) setTheme(t.dataset.themepick);
     else if (t.dataset.barunit) act(() => api("PUT", "/api/settings", { unit: t.dataset.barunit }), `Bar default: ${t.dataset.barunit}`);
     else if (t.dataset.who !== undefined && t.classList.contains("who-chip")) setWho(t.dataset.who === who() ? "" : t.dataset.who);
     else if (t.id === "whoAdd") {
@@ -1319,6 +1337,8 @@
   };
 
   $("#btnUnit").onclick = () => setUnit(unit === "ml" ? "oz" : "ml");
+  $("#btnTheme").onclick = () => setTheme(isDark() ? "light" : "dark");
+  paintTheme();
   $("#btnLibrary").onclick = async () => { await loadLibrary(); if (lib) { if (!lib.drinks.some((d) => !d.missing.length)) libFilter = "all"; renderLibrary(); $("#libDlg").showModal(); } };
   $("#askWho").onchange = (e) => act(() => api("PUT", "/api/settings", { ask_who: e.target.checked }), e.target.checked ? "Names turned on" : "Names turned off");
   $("#btnNewParty").onclick = async () => {
