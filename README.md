@@ -96,6 +96,26 @@ finds it by itself and remembers it.
 Close the official Barsys app first: the machine accepts one connection at a time.
 
 <details>
+<summary>Building for a small Raspberry Pi</summary>
+
+The image builds on amd64, arm64 and 32-bit ARM (`armv7l`). On 32-bit Raspberry Pi OS a few
+dependencies have no prebuilt wheels, so the build compiles them. A Pi with 1 GB of RAM or more
+manages that. A Pi Zero 2 W (512 MB) can run out of memory and reset partway through the build.
+On a Pi that small, build the image on another machine and copy it over:
+
+```bash
+# on a Linux or WSL machine with Docker, in the repository folder
+docker run --privileged --rm tonistiigi/binfmt --install arm   # once: ARM emulation
+docker buildx build --platform linux/arm/v7 -t pour-decisions-barsys --load .
+docker save pour-decisions-barsys | gzip | ssh pi@<pi> 'gunzip | docker load'
+
+# on the Pi, in the repository folder: starts the copied image without building
+docker compose up -d
+```
+
+</details>
+
+<details>
 <summary>Running without Docker</summary>
 
 ```bash
@@ -232,7 +252,8 @@ BARSYS_BLE=mock .venv/bin/uvicorn app:app --reload --port 8420  # a pretend mach
 
 The tests cover the protocol encoder, the planner, the database (including the one-time import
 from the older JSON files), PIN sessions and API keys, the REST API and the MCP server. CI runs them
-on Python 3.12 and 3.13, checks the web app, and builds and boots the Docker image.
+on Python 3.12 and 3.13, checks the web app, and builds and boots the Docker image for amd64,
+arm64 and 32-bit ARM.
 
 ```
 app.py               FastAPI app: REST API, WebSocket, MCP server
